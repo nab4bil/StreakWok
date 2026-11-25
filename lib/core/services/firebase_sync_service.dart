@@ -1,0 +1,732 @@
+import 'dart:math';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter/foundation.dart';
+import 'package:google_sign_in/google_sign_in.dart';
+import 'user_progress_service.dart';
+
+class CloudGroupMember {
+  final String uid;
+  final String name;
+  final String initials;
+  final bool isLeader;
+  final String? lastCompletedDate;
+  final int completedDay;
+
+  const CloudGroupMember({
+    required this.uid,
+    required this.name,
+    required this.initials,
+    required this.isLeader,
+    this.lastCompletedDate,
+    this.completedDay = 1,
+  });
+
+  bool isDoneOn(String dateKey) => lastCompletedDate == dateKey;
+
+  Map<String, dynamic> toMap() => {
+        'uid': uid,
+        'name': name,
+        'initials': initials,
+        'isLeader': isLeader,
+        'lastCompletedDate': lastCompletedDate,
+        'completedDay': completedDay,
+      };
+
+  factory CloudGroupMember.fromMap(String uid, Map<String, dynamic> map) {
+    final name = ((map['name'] as String?) ?? 'Member').trim();
+    final initialsRaw = (map['initials'] as String?)?.trim() ?? '';
+    return CloudGroupMember(
+      uid: uid,
+      name: name,
+      initials: initialsRaw.isNotEmpty
+          ? initialsRaw
+          : FirebaseSyncService.initialsFor(name),
+      isLeader: (map['isLeader'] as bool?) ?? false,
+      lastCompletedDate: map['lastCompletedDate'] as String?,
+      completedDay: (map['completedDay'] as num?)?.toInt() ?? 1,
+    );
+  }
+}
+
+class CloudGroupSnapshot {
+  final String inviteCode;
+  final String groupName;
+  final String leaderUid;
+  final String workoutDifficulty;
+  final int maxMembers;
+  final DateTime? createdAt;
+  final int streakDays;
+  final String? lastRestoredDate;
+  final String? lastStreakIncrementDate;
+  final List<CloudGroupMember> members;
+  final List<String> kickedUids;
+
+  const CloudGroupSnapshot({
+    required this.inviteCode,
+    required this.groupName,
+    required this.leaderUid,
+    required this.workoutDifficulty,
+    required this.maxMembers,
+    this.createdAt,
+    required this.streakDays,
+    this.lastRestoredDate,
+    this.lastStreakIncrementDate,
+    required this.members,
+    this.kickedUids = const [],
+  });
+
+  bool isRestoredOn(String dateKey) => lastRestoredDate == dateKey;
+
+  bool containsMember(String uid) => members.any((m) => m.uid == uid);
+
+  factory CloudGroupSnapshot.fromMap(
+    String code,
+    Map<String, dynamic> map,
+  ) {
+    final leaderUid = (map['leaderUid'] as String?) ?? '';
+    final rawMembers = map['members'];
+    final parsedMembers = <CloudGroupMember>[];
+
+    if (rawMembers is Map) {
+      rawMembers.forEach((key, value) {
+        if (value is Map) {
+          final uid = key.toString();
+          parsedMembers.add(
+            CloudGroupMember.fromMap(uid, Map<String, dynamic>.from(value)),
+          );
+        }
+      });
+    }
+
+    parsedMembers.sort((a, b) {
+      if (a.isLeader != b.isLeader) return a.isLeader ? -1 : 1;
+      return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+    });
+
+    final createdRaw = map['createdAt'] as String?;
+    final rawKicked = map['kickedUids'];
+
+    return CloudGroupSnapshot(
+      inviteCode: (map['inviteCode'] as String?) ?? code,
+      groupName: (map['groupName'] as String?) ?? 'gerup ketat',
+      leaderUid: leaderUid,
+      workoutDifficulty:
+          (map['workoutDifficulty'] as String?) ?? 'Intermediate',
+      maxMembers: (map['maxMembers'] as num?)?.toInt() ?? 4,
+      createdAt: createdRaw != null ? DateTime.tryParse(createdRaw) : null,
+      streakDays: (map['streakDays'] as num?)?.toInt() ?? 0,
+      lastRestoredDate: map['lastRestoredDate'] as String?,
+      lastStreakIncrementDate: map['lastStreakIncrementDate'] as String?,
+      members: parsedMembers,
+      kickedUids: rawKicked is List
+          ? rawKicked.map((e) => e.toString()).toList()
+          : const [],
+    );
+  }
+}
+
+class CloudSignInResult {
+  final User? user;
+  final String? errorMessage;
+
+  const CloudSignInResult({this.user, this.errorMessage});
+}
+
+class CloudUserProfileResult {
+  final bool exists;
+  final String? username;
+  final UserAccountProgress? progress;
+  final String? errorMessage;
+
+  const CloudUserProfileResult({
+    this.exists = false,
+    this.username,
+    this.progress,
+    this.errorMessage,
+  });
+}
+
+class CloudGroupActionResult {
+  final bool success;
+  final CloudGroupSnapshot? group;
+  final String? errorMessage;
+  final bool fallbackAllowed;
+
+  const CloudGroupActionResult({
+    required this.success,
+    this.group,
+    this.errorMessage,
+    this.fallbackAllowed = false,
+  });
+}
+
+/// Manages Firebase Auth sessions and real-time Cloud Firestore user & group sync.
+/// Degrades cleanly when Firebase is uninitialized (e.g. headless widget tests).
+class FirebaseSyncService {
+  FirebaseSyncService._();
+  static final FirebaseSyncService instance = FirebaseSyncService._();
+
+  static const String _webServerClientId =
+      '813546439317-38rvn3s401il3f701q2dl0lfj6b0t1cb.apps.googleusercontent.com';
+
+  static GoogleSignIn createGoogleSignIn() => GoogleSignIn(
+        scopes: const ['email', 'profile'],
+        serverClientId: _webServerClientId,
+      );
+
+  bool get isAvailable => Firebase.apps.isNotEmpty;
+
+  User? get currentUser => isAvailable ? FirebaseAuth.instance.currentUser : null;
+
+  String? get currentUid => currentUser?.uid;
+
+  FirebaseFirestore get _db => FirebaseFirestore.instance;
+
+  static String initialsFor(String name) {
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) return 'U';
+    final parts = trimmed.split(RegExp(r'\s+'));
+    if (parts.length >= 2 && parts[0].isNotEmpty && parts[1].isNotEmpty) {
+      return '${parts[0][0]}${parts[1][0]}'.toUpperCase();
+    }
+    return trimmed.length >= 2
+        ? trimmed.substring(0, 2).toUpperCase()
+        : trimmed[0].toUpperCase();
+  }
+
+  /// Exchanges a Google Sign-In account token for a Firebase Auth session.
+  Future<CloudSignInResult> signInWithGoogleAccount(
+    GoogleSignInAccount googleUser,
+  ) async {
+    if (!isAvailable) {
+      return const CloudSignInResult();
+    }
+    try {
+      final googleAuth = await googleUser.authentication;
+      if (googleAuth.idToken == null && googleAuth.accessToken == null) {
+        return const CloudSignInResult(
+          errorMessage: 'Token autentikasi Google tidak tersedia.',
+        );
+      }
+      final credential = GoogleAuthProvider.credential(
+        accessToken: googleAuth.accessToken,
+        idToken: googleAuth.idToken,
+      );
+      final userCred = await FirebaseAuth.instance.signInWithCredential(credential);
+      return CloudSignInResult(user: userCred.user);
+    } on FirebaseAuthException catch (e) {
+      return CloudSignInResult(errorMessage: _friendlyAuthError(e));
+    } catch (e) {
+      return CloudSignInResult(errorMessage: 'Firebase Auth error: $e');
+    }
+  }
+
+  /// Silently upgrades an existing cached Google session to FirebaseAuth on startup.
+  Future<User?> ensureSilentFirebaseUser(GoogleSignIn googleSignIn) async {
+    if (!isAvailable) return null;
+    final existing = FirebaseAuth.instance.currentUser;
+    if (existing != null) return existing;
+    try {
+      final silentAccount = await googleSignIn.signInSilently();
+      if (silentAccount == null) return null;
+      final res = await signInWithGoogleAccount(silentAccount);
+      return res.user;
+    } catch (e) {
+      debugPrint('Silent Firebase sign-in skipped: $e');
+      return null;
+    }
+  }
+
+  Future<void> signOut() async {
+    if (!isAvailable) return;
+    try {
+      await FirebaseAuth.instance.signOut();
+    } catch (e) {
+      debugPrint('FirebaseAuth signOut error: $e');
+    }
+  }
+
+  Future<CloudUserProfileResult> fetchUserProfile({
+    required String uid,
+    required String fallbackAccountKey,
+  }) async {
+    if (!isAvailable) {
+      return const CloudUserProfileResult();
+    }
+    try {
+      final doc = await _db.collection('users').doc(uid).get();
+      final data = doc.data();
+      if (!doc.exists || data == null) {
+        return const CloudUserProfileResult(exists: false);
+      }
+      final rawName = (data['username'] as String?)?.trim();
+      final username = (rawName != null && rawName.isNotEmpty) ? rawName : null;
+      final progress = UserAccountProgress.fromMap(fallbackAccountKey, data);
+      return CloudUserProfileResult(
+        exists: true,
+        username: username,
+        progress: progress,
+      );
+    } on FirebaseException catch (e) {
+      return CloudUserProfileResult(errorMessage: _friendlyFirestoreError(e));
+    } catch (e) {
+      return CloudUserProfileResult(errorMessage: 'Cloud load error: $e');
+    }
+  }
+
+  Future<bool> saveUserProfile({
+    required String uid,
+    required UserAccountProgress progress,
+    String? username,
+    String? email,
+  }) async {
+    if (!isAvailable) return false;
+    try {
+      final payload = progress.toMap(username: username, email: email)
+        ..['uid'] = uid
+        ..['updatedAt'] = FieldValue.serverTimestamp();
+      await _db.collection('users').doc(uid).set(payload, SetOptions(merge: true));
+      return true;
+    } catch (e) {
+      debugPrint('saveUserProfile failed: $e');
+      return false;
+    }
+  }
+
+  Stream<CloudUserProfileResult> watchUserProfile({
+    required String uid,
+    required String fallbackAccountKey,
+  }) {
+    if (!isAvailable) return const Stream.empty();
+    return _db
+        .collection('users')
+        .doc(uid)
+        .snapshots()
+        .map((snap) {
+          final data = snap.data();
+          if (!snap.exists || data == null) {
+            return const CloudUserProfileResult(exists: false);
+          }
+          final rawName = (data['username'] as String?)?.trim();
+          return CloudUserProfileResult(
+            exists: true,
+            username: (rawName != null && rawName.isNotEmpty) ? rawName : null,
+            progress: UserAccountProgress.fromMap(fallbackAccountKey, data),
+          );
+        })
+        .handleError((Object e) {
+          debugPrint('watchUserProfile error: $e');
+        });
+  }
+
+  Future<CloudGroupActionResult> createGroup({
+    required String uid,
+    required String userName,
+    required String groupName,
+    required String difficulty,
+    required int capacity,
+    required bool isUserCompleted,
+    required int streakDays,
+  }) async {
+    if (!isAvailable) {
+      return const CloudGroupActionResult(success: false, fallbackAllowed: true);
+    }
+    try {
+      final random = Random();
+      final now = DateTime.now();
+      final todayKey = UserAccountProgress.dateKeyFor(now);
+
+      for (int attempt = 0; attempt < 6; attempt++) {
+        final code = 'WOK-${100 + random.nextInt(900)}';
+        final docRef = _db.collection('groups').doc(code);
+
+        final created = await _db.runTransaction<CloudGroupSnapshot?>((tx) async {
+          final existing = await tx.get(docRef);
+          if (existing.exists) return null;
+
+          final cleanName = userName.trim();
+          final memberMap = CloudGroupMember(
+            uid: uid,
+            name: cleanName,
+            initials: initialsFor(cleanName),
+            isLeader: true,
+            lastCompletedDate: isUserCompleted ? todayKey : null,
+            completedDay: 1,
+          ).toMap();
+
+          final data = <String, dynamic>{
+            'inviteCode': code,
+            'groupName': groupName.trim(),
+            'leaderUid': uid,
+            'workoutDifficulty': difficulty,
+            'maxMembers': capacity,
+            'createdAt': now.toIso8601String(),
+            'streakDays': streakDays,
+            'lastRestoredDate': null,
+            'lastStreakIncrementDate': isUserCompleted ? todayKey : null,
+            'members': {uid: memberMap},
+            'kickedUids': <String>[],
+            'updatedAt': FieldValue.serverTimestamp(),
+          };
+          tx.set(docRef, data);
+          return CloudGroupSnapshot.fromMap(code, data);
+        });
+
+        if (created != null) {
+          return CloudGroupActionResult(success: true, group: created);
+        }
+      }
+
+      return const CloudGroupActionResult(
+        success: false,
+        errorMessage: 'Gagal membuat kode grup unik, silakan coba lagi.',
+      );
+    } on FirebaseException catch (e) {
+      return CloudGroupActionResult(
+        success: false,
+        errorMessage: _friendlyFirestoreError(e),
+      );
+    } catch (e) {
+      return CloudGroupActionResult(
+        success: false,
+        errorMessage: 'Gagal membuat grup: $e',
+      );
+    }
+  }
+
+  Future<CloudGroupActionResult> joinGroup({
+    required String inviteCode,
+    required String uid,
+    required String userName,
+    required bool isUserCompleted,
+    required int currentActiveDay,
+  }) async {
+    final code = inviteCode.trim().toUpperCase();
+    if (!isAvailable) {
+      return const CloudGroupActionResult(success: false, fallbackAllowed: true);
+    }
+    try {
+      final docRef = _db.collection('groups').doc(code);
+      final todayKey = UserAccountProgress.dateKeyFor(DateTime.now());
+
+      return await _db.runTransaction<CloudGroupActionResult>((tx) async {
+        final snap = await tx.get(docRef);
+        final rawData = snap.data();
+        if (!snap.exists || rawData == null) {
+          return CloudGroupActionResult(
+            success: false,
+            errorMessage: 'Grup dengan kode $code tidak ditemukan.',
+            fallbackAllowed: kDebugMode && code == 'WOK-882',
+          );
+        }
+
+        final group = CloudGroupSnapshot.fromMap(code, rawData);
+        final rawMembers = Map<String, dynamic>.from(
+          (rawData['members'] as Map?) ?? const {},
+        );
+        final alreadyMember = rawMembers.containsKey(uid);
+        if (!alreadyMember && rawMembers.length >= group.maxMembers) {
+          return CloudGroupActionResult(
+            success: false,
+            errorMessage:
+                'Grup sudah penuh (${rawMembers.length}/${group.maxMembers} members).',
+          );
+        }
+
+        final cleanName = userName.trim();
+        final isLeader = group.leaderUid == uid;
+        rawMembers[uid] = CloudGroupMember(
+          uid: uid,
+          name: cleanName,
+          initials: initialsFor(cleanName),
+          isLeader: isLeader,
+          lastCompletedDate: isUserCompleted ? todayKey : null,
+          completedDay: currentActiveDay,
+        ).toMap();
+
+        final updatedKicked = List<String>.from(group.kickedUids)
+          ..removeWhere((id) => id == uid);
+
+        final updatedMap = Map<String, dynamic>.from(rawData)
+          ..['members'] = rawMembers
+          ..['kickedUids'] = updatedKicked
+          ..['updatedAt'] = FieldValue.serverTimestamp();
+
+        tx.update(docRef, {
+          'members': rawMembers,
+          'kickedUids': updatedKicked,
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+
+        return CloudGroupActionResult(
+          success: true,
+          group: CloudGroupSnapshot.fromMap(code, updatedMap),
+        );
+      });
+    } on FirebaseException catch (e) {
+      return CloudGroupActionResult(
+        success: false,
+        errorMessage: _friendlyFirestoreError(e),
+      );
+    } catch (e) {
+      return CloudGroupActionResult(
+        success: false,
+        errorMessage: 'Gagal bergabung ke grup: $e',
+      );
+    }
+  }
+
+  Stream<CloudGroupSnapshot?> watchGroup(String inviteCode) {
+    if (!isAvailable) return const Stream.empty();
+    final code = inviteCode.trim().toUpperCase();
+    return _db
+        .collection('groups')
+        .doc(code)
+        .snapshots()
+        .map((snap) {
+          final data = snap.data();
+          if (!snap.exists || data == null) return null;
+          return CloudGroupSnapshot.fromMap(code, data);
+        })
+        .handleError((Object e) {
+          debugPrint('watchGroup error: $e');
+        });
+  }
+
+  Future<void> updateMemberCompletion({
+    required String inviteCode,
+    required String uid,
+    required String userName,
+    required bool isCompletedToday,
+    required int currentActiveDay,
+  }) async {
+    if (!isAvailable) return;
+    final code = inviteCode.trim().toUpperCase();
+    final todayKey = UserAccountProgress.dateKeyFor(DateTime.now());
+    try {
+      final docRef = _db.collection('groups').doc(code);
+      await _db.runTransaction((tx) async {
+        final snap = await tx.get(docRef);
+        final rawData = snap.data();
+        if (!snap.exists || rawData == null) return;
+
+        final rawMembers = Map<String, dynamic>.from(
+          (rawData['members'] as Map?) ?? const {},
+        );
+        if (!rawMembers.containsKey(uid)) return;
+
+        final existingMember = Map<String, dynamic>.from(
+          rawMembers[uid] as Map? ?? const {},
+        );
+        final cleanName = userName.trim();
+        rawMembers[uid] = {
+          ...existingMember,
+          'uid': uid,
+          'name': cleanName,
+          'initials': initialsFor(cleanName),
+          'lastCompletedDate': isCompletedToday ? todayKey : null,
+          'completedDay': currentActiveDay,
+        };
+
+        final allDoneToday = rawMembers.isNotEmpty &&
+            rawMembers.values.every((val) {
+              if (val is! Map) return false;
+              return val['lastCompletedDate'] == todayKey;
+            });
+
+        int streakDays = (rawData['streakDays'] as num?)?.toInt() ?? 0;
+        String? lastInc = rawData['lastStreakIncrementDate'] as String?;
+        final lastRestored = rawData['lastRestoredDate'] as String?;
+
+        if (allDoneToday && lastInc != todayKey) {
+          streakDays++;
+          lastInc = todayKey;
+        } else if (!allDoneToday &&
+            lastInc == todayKey &&
+            lastRestored != todayKey &&
+            streakDays > 0) {
+          streakDays--;
+          lastInc = null;
+        }
+
+        tx.update(docRef, {
+          'members': rawMembers,
+          'streakDays': streakDays,
+          'lastStreakIncrementDate': lastInc,
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+      });
+    } catch (e) {
+      debugPrint('updateMemberCompletion failed: $e');
+    }
+  }
+
+  Future<bool> updateGroupDifficulty({
+    required String inviteCode,
+    required String difficulty,
+  }) async {
+    if (!isAvailable) return false;
+    final code = inviteCode.trim().toUpperCase();
+    try {
+      await _db.collection('groups').doc(code).update({
+        'workoutDifficulty': difficulty,
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+      return true;
+    } catch (e) {
+      debugPrint('updateGroupDifficulty failed: $e');
+      return false;
+    }
+  }
+
+  Future<bool> restoreGroupStreak({required String inviteCode}) async {
+    if (!isAvailable) return false;
+    final code = inviteCode.trim().toUpperCase();
+    final todayKey = UserAccountProgress.dateKeyFor(DateTime.now());
+    try {
+      final docRef = _db.collection('groups').doc(code);
+      await _db.runTransaction((tx) async {
+        final snap = await tx.get(docRef);
+        final rawData = snap.data();
+        if (!snap.exists || rawData == null) return;
+
+        int streakDays = (rawData['streakDays'] as num?)?.toInt() ?? 0;
+        String? lastInc = rawData['lastStreakIncrementDate'] as String?;
+        if (lastInc != todayKey) {
+          streakDays++;
+          lastInc = todayKey;
+        }
+
+        tx.update(docRef, {
+          'lastRestoredDate': todayKey,
+          'lastStreakIncrementDate': lastInc,
+          'streakDays': streakDays,
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+      });
+      return true;
+    } catch (e) {
+      debugPrint('restoreGroupStreak failed: $e');
+      return false;
+    }
+  }
+
+  Future<bool> kickMember({
+    required String inviteCode,
+    required String targetUid,
+  }) async {
+    if (!isAvailable) return false;
+    final code = inviteCode.trim().toUpperCase();
+    try {
+      final docRef = _db.collection('groups').doc(code);
+      await _db.runTransaction((tx) async {
+        final snap = await tx.get(docRef);
+        final rawData = snap.data();
+        if (!snap.exists || rawData == null) return;
+
+        final rawMembers = Map<String, dynamic>.from(
+          (rawData['members'] as Map?) ?? const {},
+        )..remove(targetUid);
+
+        final kicked = List<String>.from(
+          (rawData['kickedUids'] as List?)?.map((e) => e.toString()) ?? const [],
+        );
+        if (!kicked.contains(targetUid)) {
+          kicked.add(targetUid);
+        }
+
+        tx.update(docRef, {
+          'members': rawMembers,
+          'kickedUids': kicked,
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+      });
+
+      // Best-effort clear kicked user's cloud group fields immediately if rules permit.
+      try {
+        final cooldownEnd = DateTime.now().add(const Duration(days: 7));
+        await _db.collection('users').doc(targetUid).set({
+          'hasGroup': false,
+          'isLeader': false,
+          'cooldownUntil': cooldownEnd.toIso8601String(),
+          'groupCreatedAt': null,
+          'workoutDifficulty': 'Intermediate',
+          'updatedAt': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
+      } catch (_) {}
+
+      return true;
+    } catch (e) {
+      debugPrint('kickMember failed: $e');
+      return false;
+    }
+  }
+
+  Future<bool> leaveGroup({
+    required String inviteCode,
+    required String uid,
+  }) async {
+    if (!isAvailable) return false;
+    final code = inviteCode.trim().toUpperCase();
+    try {
+      final docRef = _db.collection('groups').doc(code);
+      await _db.runTransaction((tx) async {
+        final snap = await tx.get(docRef);
+        final rawData = snap.data();
+        if (!snap.exists || rawData == null) return;
+
+        final rawMembers = Map<String, dynamic>.from(
+          (rawData['members'] as Map?) ?? const {},
+        )..remove(uid);
+
+        if (rawMembers.isEmpty) {
+          tx.delete(docRef);
+          return;
+        }
+
+        String leaderUid = (rawData['leaderUid'] as String?) ?? '';
+        if (leaderUid == uid || !rawMembers.containsKey(leaderUid)) {
+          leaderUid = rawMembers.keys.first;
+          final nextLeader = Map<String, dynamic>.from(
+            rawMembers[leaderUid] as Map? ?? const {},
+          )..['isLeader'] = true;
+          rawMembers[leaderUid] = nextLeader;
+        }
+
+        tx.update(docRef, {
+          'members': rawMembers,
+          'leaderUid': leaderUid,
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+      });
+      return true;
+    } catch (e) {
+      debugPrint('leaveGroup failed: $e');
+      return false;
+    }
+  }
+
+  String _friendlyAuthError(FirebaseAuthException e) {
+    switch (e.code) {
+      case 'operation-not-allowed':
+        return 'Login Google belum diaktifkan di Firebase Console > Authentication.';
+      case 'network-request-failed':
+        return 'Tidak ada koneksi internet untuk login Firebase.';
+      default:
+        return 'Firebase Auth error (${e.code}): ${e.message ?? 'unknown'}';
+    }
+  }
+
+  String _friendlyFirestoreError(FirebaseException e) {
+    switch (e.code) {
+      case 'permission-denied':
+        return 'Akses Firestore ditolak. Periksa Firestore Rules di Firebase Console.';
+      case 'unavailable':
+        return 'Layanan Cloud Firestore sedang tidak terjangkau (offline).';
+      default:
+        return 'Firestore error (${e.code}): ${e.message ?? 'unknown'}';
+    }
+  }
+}

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../../../core/services/firebase_sync_service.dart';
 import '../../auth/presentation/login_screen.dart';
 import 'upgrade_pro_sheet.dart';
 
@@ -71,15 +72,17 @@ class _ProfileScreenState extends State<ProfileScreen> {
             onPressed: () async {
               Navigator.pop(context); // close dialog
 
-              // 1. Reset Google Play Services cache so the account picker always opens on next sign-in
+              // 1. Reset Google Play Services & Firebase Auth cache so the account picker always opens on next sign-in
               try {
                 await GoogleSignIn().signOut();
               } catch (_) {}
+              await FirebaseSyncService.instance.signOut();
 
               // 2. Clear login session state
               final prefs = await SharedPreferences.getInstance();
               await prefs.setBool('is_logged_in', false);
               await prefs.setBool('has_group', false);
+              await prefs.remove('firebase_uid');
 
               if (!context.mounted) return;
               Navigator.pushAndRemoveUntil(

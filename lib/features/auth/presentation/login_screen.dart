@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../../core/constants/app_colors.dart';
+import '../../../core/services/firebase_sync_service.dart';
 import '../../../core/services/user_progress_service.dart';
 import '../../navigation/main_navigation_screen.dart';
 
@@ -14,10 +15,7 @@ class LoginScreen extends StatefulWidget {
 
 class _LoginScreenState extends State<LoginScreen> {
   bool _isLoading = false;
-  final GoogleSignIn _googleSignIn = GoogleSignIn(
-    scopes: ['email', 'profile'],
-    serverClientId: '813546439317-38rvn3s401il3f701q2dl0lfj6b0t1cb.apps.googleusercontent.com',
-  );
+  final GoogleSignIn _googleSignIn = FirebaseSyncService.createGoogleSignIn();
 
   // Memanggil POP-UP SISTEM GOOGLE ASLI BAWAAN ANDROID (Google Play Services)
   void _onGoogleSignInTapped() async {
@@ -38,6 +36,22 @@ class _LoginScreenState extends State<LoginScreen> {
         return;
       }
 
+      final cloudAuth =
+          await FirebaseSyncService.instance.signInWithGoogleAccount(googleUser);
+      if (cloudAuth.errorMessage != null) {
+        if (!mounted) return;
+        setState(() => _isLoading = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(cloudAuth.errorMessage!),
+            backgroundColor: Colors.redAccent,
+            duration: const Duration(seconds: 4),
+          ),
+        );
+        return;
+      }
+
+      final firebaseUid = cloudAuth.user?.uid;
       final chosenEmail = googleUser.email;
       final userId = googleUser.id;
       final accountKey = UserProgressService.getAccountKey(
@@ -47,8 +61,39 @@ class _LoginScreenState extends State<LoginScreen> {
 
       final prefs = await SharedPreferences.getInstance();
 
-      // Cek apakah akun ini sudah pernah terdaftar dan memiliki username:
-      final existingUsername = await UserProgressService.getSavedUsername(accountKey);
+      // Cek apakah akun ini sudah memiliki profil di Cloud Firestore atau lokal
+      String? existingUsername =
+          await UserProgressService.getSavedUsername(accountKey);
+
+      if (firebaseUid != null) {
+        final cloudProfile = await FirebaseSyncService.instance.fetchUserProfile(
+          uid: firebaseUid,
+          fallbackAccountKey: accountKey,
+        );
+        if (cloudProfile.exists) {
+          if (cloudProfile.progress != null) {
+            await UserProgressService.saveProgress(cloudProfile.progress!);
+          }
+          if (cloudProfile.username != null &&
+              cloudProfile.username!.isNotEmpty) {
+            existingUsername = cloudProfile.username!;
+            await UserProgressService.saveUsername(
+              accountKey,
+              existingUsername,
+            );
+          }
+        } else if (existingUsername != null && existingUsername.isNotEmpty) {
+          // Migrasi otomatis data lokal lama ke Cloud Firestore saat pertama kali login Firebase
+          final localProgress =
+              await UserProgressService.loadProgress(accountKey);
+          await FirebaseSyncService.instance.saveUserProfile(
+            uid: firebaseUid,
+            progress: localProgress,
+            username: existingUsername,
+            email: chosenEmail,
+          );
+        }
+      }
 
       if (existingUsername != null && existingUsername.isNotEmpty) {
         // AKUN SUDAH TERDAFTAR: Jangan reset progres atau username!
@@ -56,15 +101,18 @@ class _LoginScreenState extends State<LoginScreen> {
         await prefs.setString('user_name', existingUsername);
         await prefs.setString('user_email', chosenEmail);
         await prefs.setString('user_id', userId);
-
-        setState(() => _isLoading = false);
+        if (firebaseUid != null) {
+          await prefs.setString('firebase_uid', firebaseUid);
+        }
 
         if (!mounted) return;
+        setState(() => _isLoading = false);
+
         Navigator.pushReplacement(
           context,
           MaterialPageRoute(
             builder: (context) => MainNavigationScreen(
-              userName: existingUsername,
+              userName: existingUsername!,
               userEmail: chosenEmail,
               userId: userId,
             ),
@@ -72,15 +120,17 @@ class _LoginScreenState extends State<LoginScreen> {
         );
       } else {
         // AKUN BARU: Tampilkan form pembuatan profil nama
-        setState(() => _isLoading = false);
         if (!mounted) return;
+        setState(() => _isLoading = false);
         _showSetProfileNameBottomSheet(
           context,
           accountKey: accountKey,
           googleUser: googleUser,
+          firebaseUid: firebaseUid,
         );
       }
     } catch (e) {
+      if (!mounted) return;
       setState(() => _isLoading = false);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -96,6 +146,7 @@ class _LoginScreenState extends State<LoginScreen> {
     BuildContext context, {
     required String accountKey,
     required GoogleSignInAccount googleUser,
+    String? firebaseUid,
   }) {
     final suggestedName = (googleUser.displayName != null && googleUser.displayName!.trim().isNotEmpty)
         ? googleUser.displayName!.trim()
@@ -268,17 +319,27 @@ class _LoginScreenState extends State<LoginScreen> {
                         await prefs.setString('user_name', sanitized);
                         await prefs.setString('user_email', googleUser.email);
                         await prefs.setString('user_id', googleUser.id);
+                        if (firebaseUid != null) {
+                          await prefs.setString('firebase_uid', firebaseUid);
+                        }
 
                         // Inisialisasi progress akun baru (Day 1, Streak 0)
-                        await UserProgressService.saveProgress(
-                          UserAccountProgress(
-                            accountKey: accountKey,
-                            currentActiveDay: 1,
-                            streakDays: 0,
-                            isUserCompleted: false,
-                            hasGroup: false,
-                          ),
+                        final initialProgress = UserAccountProgress(
+                          accountKey: accountKey,
+                          currentActiveDay: 1,
+                          streakDays: 0,
+                          isUserCompleted: false,
+                          hasGroup: false,
                         );
+                        await UserProgressService.saveProgress(initialProgress);
+                        if (firebaseUid != null) {
+                          await FirebaseSyncService.instance.saveUserProfile(
+                            uid: firebaseUid,
+                            progress: initialProgress,
+                            username: sanitized,
+                            email: googleUser.email,
+                          );
+                        }
 
                         if (!modalContext.mounted) return;
                         Navigator.pop(modalContext);

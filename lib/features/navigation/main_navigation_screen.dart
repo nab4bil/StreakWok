@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../../core/constants/app_colors.dart';
+import '../../../core/services/firebase_sync_service.dart';
 import '../../../core/services/user_progress_service.dart';
 import '../dashboard/domain/workout_plan_model.dart';
 import '../dashboard/presentation/dashboard_screen.dart';
@@ -33,6 +35,13 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   late UserAccountProgress _userProgress;
   late String _activeUserName;
 
+  String? _firebaseUid;
+  StreamSubscription<CloudUserProfileResult>? _userCloudSub;
+  StreamSubscription<CloudGroupSnapshot?>? _groupCloudSub;
+  String? _watchedGroupCode;
+  List<GroupMemberItem>? _cloudMembers;
+  bool? _cloudIsStreakRestoredToday;
+
   String get _accountKey => UserProgressService.getAccountKey(
         email: widget.userEmail,
         userId: widget.userId,
@@ -50,6 +59,8 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
 
   @override
   void dispose() {
+    _userCloudSub?.cancel();
+    _groupCloudSub?.cancel();
     _pageController.dispose();
     super.dispose();
   }
@@ -73,6 +84,174 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         _activeUserName = savedName;
       }
     });
+    await _initCloudSync();
+  }
+
+  Future<void> _initCloudSync() async {
+    final sync = FirebaseSyncService.instance;
+    if (!sync.isAvailable) return;
+
+    final user = sync.currentUser ??
+        await sync.ensureSilentFirebaseUser(
+          FirebaseSyncService.createGoogleSignIn(),
+        );
+    if (user == null || !mounted) return;
+
+    _firebaseUid = user.uid;
+    final cloudProfile = await sync.fetchUserProfile(
+      uid: user.uid,
+      fallbackAccountKey: _accountKey,
+    );
+    if (!mounted) return;
+
+    if (cloudProfile.exists && cloudProfile.progress != null) {
+      final synced = cloudProfile.progress!.syncForDate(DateTime.now());
+      await _applyCloudUserSnapshot(
+        progress: synced,
+        username: cloudProfile.username,
+      );
+      if (synced != cloudProfile.progress) {
+        await sync.saveUserProfile(
+          uid: user.uid,
+          progress: synced,
+          username: cloudProfile.username ?? _activeUserName,
+          email: widget.userEmail,
+        );
+      }
+    } else {
+      await sync.saveUserProfile(
+        uid: user.uid,
+        progress: _userProgress,
+        username: _activeUserName,
+        email: widget.userEmail,
+      );
+    }
+
+    _userCloudSub?.cancel();
+    _userCloudSub = sync
+        .watchUserProfile(uid: user.uid, fallbackAccountKey: _accountKey)
+        .listen((profile) {
+      if (!mounted || !profile.exists || profile.progress == null) return;
+      final synced = profile.progress!.syncForDate(DateTime.now());
+      _applyCloudUserSnapshot(progress: synced, username: profile.username);
+    });
+
+    _ensureGroupWatcher();
+  }
+
+  Future<void> _applyCloudUserSnapshot({
+    required UserAccountProgress progress,
+    String? username,
+  }) async {
+    await UserProgressService.saveProgress(progress);
+    if (username != null && username.isNotEmpty) {
+      await UserProgressService.saveUsername(_accountKey, username);
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('user_name', username);
+    }
+    if (!mounted) return;
+    setState(() {
+      _userProgress = progress;
+      if (username != null && username.isNotEmpty) {
+        _activeUserName = username;
+      }
+    });
+    _ensureGroupWatcher();
+  }
+
+  void _ensureGroupWatcher() {
+    final sync = FirebaseSyncService.instance;
+    final uid = _firebaseUid;
+    final code = _userProgress.inviteCode.trim().toUpperCase();
+
+    if (!_userProgress.hasGroup || code.isEmpty || uid == null || !sync.isAvailable) {
+      _groupCloudSub?.cancel();
+      _groupCloudSub = null;
+      _watchedGroupCode = null;
+      if (_cloudMembers != null || _cloudIsStreakRestoredToday != null) {
+        setState(() {
+          _cloudMembers = null;
+          _cloudIsStreakRestoredToday = null;
+        });
+      }
+      return;
+    }
+
+    if (_watchedGroupCode == code) return;
+    _watchedGroupCode = code;
+    _groupCloudSub?.cancel();
+    _groupCloudSub = sync.watchGroup(code).listen((group) {
+      if (!mounted || group == null) return;
+      _onCloudGroupSnapshot(group, uid);
+    });
+  }
+
+  Future<void> _onCloudGroupSnapshot(
+    CloudGroupSnapshot group,
+    String uid,
+  ) async {
+    if (_userProgress.hasGroup &&
+        _userProgress.inviteCode.toUpperCase() == group.inviteCode &&
+        !group.containsMember(uid) &&
+        group.kickedUids.contains(uid)) {
+      final cooldownEnd = DateTime.now().add(const Duration(days: 7));
+      final kickedProgress = _userProgress.copyWith(
+        hasGroup: false,
+        isLeader: false,
+        cooldownUntil: cooldownEnd,
+        workoutDifficulty: 'Intermediate',
+        clearGroupCreatedAt: true,
+      );
+      await _updateUserProgress(kickedProgress);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('You were removed from the group (7-day cooldown active).'),
+          backgroundColor: Colors.redAccent,
+        ),
+      );
+      return;
+    }
+
+    final todayKey = UserAccountProgress.dateKeyFor(DateTime.now());
+    final mappedMembers = group.members
+        .map(
+          (m) => GroupMemberItem(
+            id: m.uid,
+            initials: m.initials,
+            name: m.name,
+            role: m.isLeader ? 'Leader' : 'Member',
+            isLeader: m.isLeader,
+            isCurrentUser: m.uid == uid,
+            isDone: m.isDoneOn(todayKey),
+          ),
+        )
+        .toList();
+
+    final isLeader = group.leaderUid == uid;
+    final syncedStreak = group.streakDays > _userProgress.streakDays
+        ? group.streakDays
+        : _userProgress.streakDays;
+
+    final updated = _userProgress.copyWith(
+      hasGroup: true,
+      groupName: group.groupName,
+      isLeader: isLeader,
+      inviteCode: group.inviteCode,
+      memberCount: mappedMembers.length,
+      maxMembers: group.maxMembers,
+      workoutDifficulty: group.workoutDifficulty,
+      groupCreatedAt: group.createdAt ?? _userProgress.groupCreatedAt,
+      streakDays: syncedStreak,
+    );
+
+    await UserProgressService.saveProgress(updated);
+    if (!mounted) return;
+    setState(() {
+      _userProgress = updated;
+      _cloudMembers = mappedMembers;
+      _cloudIsStreakRestoredToday = group.isRestoredOn(todayKey);
+    });
   }
 
   Future<void> _handleNameChanged(String newName) async {
@@ -82,6 +261,24 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     await UserProgressService.saveUsername(_accountKey, newName);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('user_name', newName);
+    final uid = _firebaseUid;
+    if (uid != null) {
+      await FirebaseSyncService.instance.saveUserProfile(
+        uid: uid,
+        progress: _userProgress,
+        username: newName,
+        email: widget.userEmail,
+      );
+      if (_userProgress.hasGroup) {
+        await FirebaseSyncService.instance.updateMemberCompletion(
+          inviteCode: _userProgress.inviteCode,
+          uid: uid,
+          userName: newName,
+          isCompletedToday: _userProgress.isUserCompleted,
+          currentActiveDay: _userProgress.currentActiveDay,
+        );
+      }
+    }
   }
 
   Future<void> _updateUserProgress(UserAccountProgress updated) async {
@@ -89,6 +286,16 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       _userProgress = updated;
     });
     await UserProgressService.saveProgress(updated);
+    final uid = _firebaseUid;
+    if (uid != null) {
+      await FirebaseSyncService.instance.saveUserProfile(
+        uid: uid,
+        progress: updated,
+        username: _activeUserName,
+        email: widget.userEmail,
+      );
+    }
+    _ensureGroupWatcher();
   }
 
   void _onToggleWorkout() async {
@@ -99,12 +306,26 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     } else {
       newStreak = (newStreak > 0) ? newStreak - 1 : 0;
     }
+    final todayKey = UserAccountProgress.dateKeyFor(DateTime.now());
 
     final updated = _userProgress.copyWith(
       isUserCompleted: newCompleted,
       streakDays: newStreak,
+      lastCompletedDate: newCompleted ? todayKey : null,
+      clearLastCompletedDate: !newCompleted,
     );
     await _updateUserProgress(updated);
+
+    final uid = _firebaseUid;
+    if (uid != null && updated.hasGroup) {
+      await FirebaseSyncService.instance.updateMemberCompletion(
+        inviteCode: updated.inviteCode,
+        uid: uid,
+        userName: _activeUserName,
+        isCompletedToday: newCompleted,
+        currentActiveDay: updated.currentActiveDay,
+      );
+    }
   }
 
   Future<void> _recordCompletedWorkoutSession(
@@ -115,6 +336,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     final newStreak = _userProgress.isUserCompleted
         ? _userProgress.streakDays
         : _userProgress.streakDays + 1;
+    final todayKey = UserAccountProgress.dateKeyFor(DateTime.now());
 
     final entry = WorkoutHistoryEntry(
       dayNumber: plan.dayNumber,
@@ -129,9 +351,21 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     final updated = _userProgress.copyWith(
       isUserCompleted: true,
       streakDays: newStreak,
+      lastCompletedDate: todayKey,
       workoutHistory: [..._userProgress.workoutHistory, entry],
     );
     await _updateUserProgress(updated);
+
+    final uid = _firebaseUid;
+    if (uid != null && updated.hasGroup) {
+      await FirebaseSyncService.instance.updateMemberCompletion(
+        inviteCode: updated.inviteCode,
+        uid: uid,
+        userName: _activeUserName,
+        isCompletedToday: true,
+        currentActiveDay: updated.currentActiveDay,
+      );
+    }
   }
 
   void _onAdvanceDay() async {
@@ -331,69 +565,25 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
                     height: 46,
                     child: ElevatedButton(
                       onPressed: () async {
-                        final remainingCooldown =
-                            _userProgress.remainingCooldownDays();
-                        if (remainingCooldown > 0) {
-                          setModalState(
-                            () => errorText =
-                                'Anda belum bisa bergabung grup selama $remainingCooldown hari',
-                          );
+                        final err = await _joinGroupByCode(codeController.text);
+                        if (err != null) {
+                          setModalState(() => errorText = err);
                           return;
                         }
-
-                        final inputCode = codeController.text.trim().toUpperCase();
-                        if (inputCode.isEmpty) {
-                          setModalState(() => errorText = 'Invite code cannot be empty');
-                          return;
+                        if (!context.mounted) return;
+                        Navigator.pop(context);
+                        if (_pageController.hasClients) {
+                          _pageController.jumpToPage(1);
                         }
-
-                        if (inputCode == 'FULL99') {
-                          setModalState(() => errorText = 'Grup sudah penuh (Max 4 members reached)');
-                          return;
-                        }
-
-                        if (inputCode == 'WAIT07') {
-                          setModalState(
-                            () => errorText =
-                                'Anda belum bisa bergabung grup selama 7 hari',
-                          );
-                          return;
-                        }
-
-                        if (inputCode == 'WOK-882' || inputCode.startsWith('WOK-')) {
-                          final updated = _userProgress.copyWith(
-                            hasGroup: true,
-                            groupName: 'gerup ketat',
-                            isLeader: false,
-                            inviteCode: inputCode,
-                            memberCount: 3,
-                            maxMembers: 4,
-                            clearCooldown: true,
-                            groupCreatedAt:
-                                _userProgress.groupCreatedAt ?? DateTime.now(),
-                          );
-                          await _updateUserProgress(updated);
-                          setState(() {
-                            _currentIndex = 1; // Langsung beralih ke Dashboard Grup!
-                          });
-
-                          if (!context.mounted) return;
-                          Navigator.pop(context);
-                          if (_pageController.hasClients) {
-                            _pageController.jumpToPage(1);
-                          }
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: const Text('Successfully joined group streak'),
-                              backgroundColor: const Color(0xFF1A1D1E),
-                              behavior: SnackBarBehavior.floating,
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                              duration: const Duration(seconds: 2),
-                            ),
-                          );
-                        } else {
-                          setModalState(() => errorText = 'Invalid code. Try preset: WOK-882');
-                        }
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: const Text('Successfully joined group streak'),
+                            backgroundColor: const Color(0xFF1A1D1E),
+                            behavior: SnackBarBehavior.floating,
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                            duration: const Duration(seconds: 2),
+                          ),
+                        );
                       },
                       style: ElevatedButton.styleFrom(
                         backgroundColor: const Color(0xFF00D09E),
@@ -639,22 +829,15 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
                           return;
                         }
 
-                        final randomCode = 'WOK-${100 + Random().nextInt(900)}';
-                        final updated = _userProgress.copyWith(
-                          hasGroup: true,
-                          groupName: gName,
-                          isLeader: true,
-                          inviteCode: randomCode,
-                          memberCount: 1,
-                          maxMembers: capacity,
-                          workoutDifficulty: selectedDifficulty,
-                          groupCreatedAt: DateTime.now(),
-                          clearCooldown: true,
+                        final err = await _createGroupAction(
+                          name: gName,
+                          difficulty: selectedDifficulty,
+                          capacity: capacity,
                         );
-                        await _updateUserProgress(updated);
-                        setState(() {
-                          _currentIndex = 1; // Langsung beralih ke Dashboard Grup!
-                        });
+                        if (err != null) {
+                          setModalState(() => errorText = err);
+                          return;
+                        }
 
                         if (!context.mounted) return;
                         Navigator.pop(context);
@@ -663,7 +846,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
                         }
                         ScaffoldMessenger.of(context).showSnackBar(
                           SnackBar(
-                            content: Text('Group "$gName" created! Invite code: $randomCode'),
+                            content: Text('Group "$gName" created! Invite code: ${_userProgress.inviteCode}'),
                             backgroundColor: AppColors.primaryDark,
                           ),
                         );
@@ -759,8 +942,152 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     );
   }
 
-  // Handler: Keluar dari Grup (UC-06: menetapkan cooldown 7 hari di database lokal)
+  Future<String?> _joinGroupByCode(String rawCode) async {
+    if (_userProgress.hasGroup) {
+      return 'Anda sudah memiliki grup workout';
+    }
+    final remainingCooldown = _userProgress.remainingCooldownDays();
+    if (remainingCooldown > 0) {
+      return 'Anda belum bisa bergabung grup selama $remainingCooldown hari';
+    }
+
+    final inputCode = rawCode.trim().toUpperCase();
+    if (inputCode.isEmpty) {
+      return 'Invite code cannot be empty';
+    }
+    if (inputCode == 'FULL99') {
+      return 'Grup sudah penuh (Max 4 members reached)';
+    }
+    if (inputCode == 'WAIT07') {
+      return 'Anda belum bisa bergabung grup selama 7 hari';
+    }
+
+    final uid = _firebaseUid;
+    if (uid != null && FirebaseSyncService.instance.isAvailable) {
+      final res = await FirebaseSyncService.instance.joinGroup(
+        inviteCode: inputCode,
+        uid: uid,
+        userName: _activeUserName,
+        isUserCompleted: _userProgress.isUserCompleted,
+        currentActiveDay: _userProgress.currentActiveDay,
+      );
+      if (res.success && res.group != null) {
+        await _onCloudGroupSnapshot(res.group!, uid);
+        final updated = _userProgress.copyWith(clearCooldown: true);
+        await _updateUserProgress(updated);
+        if (!mounted) return null;
+        setState(() {
+          _currentIndex = 1;
+        });
+        return null;
+      }
+      if (!res.fallbackAllowed) {
+        return res.errorMessage ?? 'Invalid code.';
+      }
+    }
+
+    if (inputCode == 'WOK-882' || inputCode.startsWith('WOK-')) {
+      final updated = _userProgress.copyWith(
+        hasGroup: true,
+        groupName: 'gerup ketat',
+        isLeader: false,
+        inviteCode: inputCode,
+        memberCount: 3,
+        maxMembers: 4,
+        clearCooldown: true,
+        groupCreatedAt: _userProgress.groupCreatedAt ?? DateTime.now(),
+      );
+      await _updateUserProgress(updated);
+      if (!mounted) return null;
+      setState(() {
+        _currentIndex = 1;
+      });
+      return null;
+    }
+
+    return 'Invalid code. Try preset: WOK-882';
+  }
+
+  Future<String?> _createGroupAction({
+    required String name,
+    required String difficulty,
+    required int capacity,
+  }) async {
+    if (_userProgress.hasGroup) {
+      return 'Anda sudah memiliki grup workout';
+    }
+    final cleanName = name.trim();
+    if (cleanName.isEmpty) {
+      return 'Group name cannot be empty';
+    }
+
+    final uid = _firebaseUid;
+    if (uid != null && FirebaseSyncService.instance.isAvailable) {
+      final res = await FirebaseSyncService.instance.createGroup(
+        uid: uid,
+        userName: _activeUserName,
+        groupName: cleanName,
+        difficulty: difficulty,
+        capacity: capacity,
+        isUserCompleted: _userProgress.isUserCompleted,
+        streakDays: _userProgress.streakDays,
+      );
+      if (res.success && res.group != null) {
+        final updated = _userProgress.copyWith(
+          hasGroup: true,
+          isLeader: true,
+          groupName: res.group!.groupName,
+          inviteCode: res.group!.inviteCode,
+          memberCount: res.group!.members.length,
+          maxMembers: res.group!.maxMembers,
+          workoutDifficulty: res.group!.workoutDifficulty,
+          groupCreatedAt: res.group!.createdAt ?? DateTime.now(),
+          clearCooldown: true,
+        );
+        await _updateUserProgress(updated);
+        await _onCloudGroupSnapshot(res.group!, uid);
+        if (!mounted) return null;
+        setState(() {
+          _currentIndex = 1;
+        });
+        return null;
+      }
+      if (!res.fallbackAllowed) {
+        return res.errorMessage ?? 'Gagal membuat grup di Firestore.';
+      }
+    }
+
+    final randomCode = 'WOK-${100 + Random().nextInt(900)}';
+    final updated = _userProgress.copyWith(
+      hasGroup: true,
+      isLeader: true,
+      groupName: cleanName,
+      inviteCode: randomCode,
+      memberCount: 1,
+      maxMembers: capacity,
+      workoutDifficulty: difficulty,
+      groupCreatedAt: DateTime.now(),
+      clearCooldown: true,
+    );
+    await _updateUserProgress(updated);
+    if (!mounted) return null;
+    setState(() {
+      _currentIndex = 1;
+    });
+    return null;
+  }
+
+  // Handler: Keluar dari Grup (UC-06: menetapkan cooldown 7 hari di lokal & Firestore)
   void _handleLeaveGroup() async {
+    final uid = _firebaseUid;
+    final previousCode = _userProgress.inviteCode;
+    if (uid != null && previousCode.isNotEmpty) {
+      await FirebaseSyncService.instance.leaveGroup(
+        inviteCode: previousCode,
+        uid: uid,
+      );
+    }
+
     final cooldownEnd = DateTime.now().add(const Duration(days: 7));
     final updated = _userProgress.copyWith(
       hasGroup: false,
@@ -780,74 +1107,43 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     );
   }
 
-  void _handleJoinGroupFromScreen(String code) async {
-    if (_userProgress.hasGroup) {
+  Future<String?> _handleJoinGroupFromScreenAsync(String code) async {
+    final err = await _joinGroupByCode(code);
+    if (!mounted) return err;
+    if (err == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Anda sudah memiliki grup workout'),
-          backgroundColor: Colors.redAccent,
+        SnackBar(
+          content: const Text('Successfully joined group streak'),
+          backgroundColor: const Color(0xFF1A1D1E),
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          duration: const Duration(seconds: 2),
         ),
       );
-      return;
     }
-    if (_userProgress.isOnCooldown()) return;
-    final updated = _userProgress.copyWith(
-      hasGroup: true,
-      isLeader: false,
-      groupName: 'gerup ketat',
-      inviteCode: code,
-      memberCount: 3,
-      clearCooldown: true,
-      groupCreatedAt: _userProgress.groupCreatedAt ?? DateTime.now(),
-    );
-    await _updateUserProgress(updated);
-    if (!mounted) return;
-    setState(() {
-      _currentIndex = 1;
-    });
-
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: const Text('Successfully joined group streak'),
-        backgroundColor: const Color(0xFF1A1D1E),
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-        duration: const Duration(seconds: 2),
-      ),
-    );
+    return err;
   }
 
   void _handleCreateGroupFromScreen(String name, String difficulty, int capacity) async {
-    if (_userProgress.hasGroup) {
+    final err = await _createGroupAction(
+      name: name,
+      difficulty: difficulty,
+      capacity: capacity,
+    );
+    if (!mounted) return;
+    if (err != null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Anda sudah memiliki grup workout'),
+        SnackBar(
+          content: Text(err),
           backgroundColor: Colors.redAccent,
         ),
       );
       return;
     }
-    final generatedCode = 'WOK-${Random().nextInt(900) + 100}';
-    final updated = _userProgress.copyWith(
-      hasGroup: true,
-      isLeader: true,
-      groupName: name,
-      inviteCode: generatedCode,
-      memberCount: 1,
-      maxMembers: capacity,
-      workoutDifficulty: difficulty,
-      groupCreatedAt: DateTime.now(),
-      clearCooldown: true,
-    );
-    await _updateUserProgress(updated);
-    if (!mounted) return;
-    setState(() {
-      _currentIndex = 1;
-    });
 
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text('Group "$name" created! Invite Code: $generatedCode'),
+        content: Text('Group "$name" created! Invite Code: ${_userProgress.inviteCode}'),
         backgroundColor: const Color(0xFF1A1D1E),
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
@@ -858,6 +1154,12 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   Future<void> _handleDifficultyChanged(String difficulty) async {
     final updated = _userProgress.copyWith(workoutDifficulty: difficulty);
     await _updateUserProgress(updated);
+    if (_userProgress.hasGroup && _userProgress.isLeader) {
+      await FirebaseSyncService.instance.updateGroupDifficulty(
+        inviteCode: _userProgress.inviteCode,
+        difficulty: difficulty,
+      );
+    }
   }
 
   Future<void> _handleUpgradePro() async {
@@ -874,6 +1176,24 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       restoresLeft: newQuota,
     );
     await _updateUserProgress(updated);
+  }
+
+  Future<void> _handleStreakRestoredToday() async {
+    if (!_userProgress.hasGroup) return;
+    await FirebaseSyncService.instance.restoreGroupStreak(
+      inviteCode: _userProgress.inviteCode,
+    );
+  }
+
+  Future<void> _handleKickMemberItem(GroupMemberItem member) async {
+    if (_userProgress.hasGroup &&
+        _firebaseUid != null &&
+        member.id != _firebaseUid) {
+      await FirebaseSyncService.instance.kickMember(
+        inviteCode: _userProgress.inviteCode,
+        targetUid: member.id,
+      );
+    }
   }
 
   @override
@@ -921,9 +1241,13 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         onDifficultyChanged: _handleDifficultyChanged,
         onBackPressed: () => _navigateToTab(0),
         onHistoryTap: () => _navigateToTab(2),
-        onJoinGroup: _handleJoinGroupFromScreen,
+        onJoinGroupAsync: _handleJoinGroupFromScreenAsync,
         onCreateGroup: _handleCreateGroupFromScreen,
         onLeaveGroup: _handleLeaveGroup,
+        cloudMembers: _cloudMembers,
+        cloudIsStreakRestoredToday: _cloudIsStreakRestoredToday,
+        onStreakRestoredToday: _handleStreakRestoredToday,
+        onKickMemberItem: _handleKickMemberItem,
         onKickMember: (memberName, remainingCount) async {
           final updated = _userProgress.copyWith(
             memberCount: remainingCount,

@@ -23,6 +23,11 @@ class GroupScreen extends StatefulWidget {
   final Function(String name, String difficulty, int capacity)? onCreateGroup;
   final VoidCallback? onLeaveGroup;
   final Function(String memberName, int remainingCount)? onKickMember;
+  final ValueChanged<GroupMemberItem>? onKickMemberItem;
+  final List<GroupMemberItem>? cloudMembers;
+  final bool? cloudIsStreakRestoredToday;
+  final VoidCallback? onStreakRestoredToday;
+  final Future<String?> Function(String code)? onJoinGroupAsync;
 
   final int currentActiveDay;
   final int streakDays;
@@ -69,6 +74,11 @@ class GroupScreen extends StatefulWidget {
     this.onCreateGroup,
     this.onLeaveGroup,
     this.onKickMember,
+    this.onKickMemberItem,
+    this.cloudMembers,
+    this.cloudIsStreakRestoredToday,
+    this.onStreakRestoredToday,
+    this.onJoinGroupAsync,
   });
 
   @override
@@ -125,6 +135,9 @@ class _GroupScreenState extends State<GroupScreen>
     _isPro = widget.isPro;
     _currentDifficulty = widget.workoutDifficulty;
     _restoresLeft = widget.initialRestoresLeft ?? (_isPro ? 5 : 3);
+    if (widget.cloudIsStreakRestoredToday != null) {
+      _isStreakRestored = widget.cloudIsStreakRestoredToday!;
+    }
     _initMembers();
 
     _jiggleController = AnimationController(
@@ -160,9 +173,17 @@ class _GroupScreenState extends State<GroupScreen>
     super.didUpdateWidget(oldWidget);
     if (oldWidget.isLeader != widget.isLeader ||
         oldWidget.isUserCompleted != widget.isUserCompleted ||
-        oldWidget.userName != widget.userName) {
+        oldWidget.userName != widget.userName ||
+        !listEquals(oldWidget.cloudMembers, widget.cloudMembers)) {
       _isLeaderMode = widget.isLeader;
       _initMembers();
+    }
+    if (oldWidget.cloudIsStreakRestoredToday !=
+            widget.cloudIsStreakRestoredToday &&
+        widget.cloudIsStreakRestoredToday != null) {
+      setState(() {
+        _isStreakRestored = widget.cloudIsStreakRestoredToday!;
+      });
     }
     if (oldWidget.isPro != widget.isPro) {
       setState(() {
@@ -338,6 +359,10 @@ class _GroupScreenState extends State<GroupScreen>
   }
 
   void _initMembers() {
+    if (widget.cloudMembers != null) {
+      _members = List<GroupMemberItem>.from(widget.cloudMembers!);
+      return;
+    }
     final currentName = widget.userName.trim().toLowerCase();
     if (_isLeaderMode) {
       _members = [
@@ -464,6 +489,9 @@ class _GroupScreenState extends State<GroupScreen>
       ),
     );
 
+    if (widget.onKickMemberItem != null) {
+      widget.onKickMemberItem!(member);
+    }
     if (widget.onKickMember != null) {
       widget.onKickMember!(member.name, _members.length);
     }
@@ -732,6 +760,7 @@ class _GroupScreenState extends State<GroupScreen>
                 _isStreakRestored = true;
               });
               widget.onRestoreQuotaChanged?.call(_restoresLeft);
+              widget.onStreakRestoredToday?.call();
               HapticFeedback.mediumImpact();
               _jiggleController.forward(from: 0.0);
               ScaffoldMessenger.of(context).showSnackBar(
@@ -869,6 +898,22 @@ class _GroupScreenState extends State<GroupScreen>
       setState(() {
         _isJoinError = true;
         _joinFeedback = 'Please enter a valid group invite code.';
+      });
+      return;
+    }
+
+    if (widget.onJoinGroupAsync != null) {
+      widget.onJoinGroupAsync!(code).then((errorMsg) {
+        if (!mounted) return;
+        setState(() {
+          if (errorMsg != null && errorMsg.isNotEmpty) {
+            _isJoinError = true;
+            _joinFeedback = errorMsg;
+          } else {
+            _isJoinError = false;
+            _joinFeedback = 'Successfully joined group streak';
+          }
+        });
       });
       return;
     }
