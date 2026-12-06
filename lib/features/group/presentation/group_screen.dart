@@ -178,6 +178,9 @@ class _GroupScreenState extends State<GroupScreen>
       _isLeaderMode = widget.isLeader;
       _initMembers();
     }
+    if (oldWidget.hasGroup != widget.hasGroup && !widget.hasGroup) {
+      _isStreakRestored = false;
+    }
     if (oldWidget.cloudIsStreakRestoredToday !=
             widget.cloudIsStreakRestoredToday &&
         widget.cloudIsStreakRestoredToday != null) {

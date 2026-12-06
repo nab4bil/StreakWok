@@ -134,7 +134,7 @@ class _LoginScreenState extends State<LoginScreen> {
       setState(() => _isLoading = false);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Google Sign-In: $e'),
+          content: Text(FirebaseSyncService.friendlyLoginError(e)),
           backgroundColor: Colors.redAccent,
           duration: const Duration(seconds: 4),
         ),

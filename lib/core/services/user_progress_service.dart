@@ -128,7 +128,8 @@ class UserAccountProgress {
     return elapsedDay > clampedStored ? elapsedDay : clampedStored;
   }
 
-  /// Menyelaraskan pergantian hari program (UC-08) & reset kuota restore bulanan (UC-12).
+  /// Menyelaraskan pergantian hari program (UC-08), reset streak bila bolong >= 1 hari penuh,
+  /// & reset kuota restore bulanan (UC-12).
   UserAccountProgress syncForDate(DateTime now) {
     final currentMonth = monthKeyFor(now);
     final todayKey = dateKeyFor(now);
@@ -139,8 +140,23 @@ class UserAccountProgress {
     final bool monthChanged =
         lastQuotaResetMonth != null && lastQuotaResetMonth != currentMonth;
 
+    bool missedPreviousDay = false;
+    if (lastCompletedDate != null) {
+      final parsedLast = DateTime.tryParse(lastCompletedDate!);
+      if (parsedLast != null) {
+        final lastDateOnly =
+            DateTime(parsedLast.year, parsedLast.month, parsedLast.day);
+        final todayDateOnly = DateTime(now.year, now.month, now.day);
+        if (todayDateOnly.difference(lastDateOnly).inDays >= 2 &&
+            streakDays > 0) {
+          missedPreviousDay = true;
+        }
+      }
+    }
+
     if (!dayAdvanced &&
         !calendarDayChanged &&
+        !missedPreviousDay &&
         !monthChanged &&
         lastQuotaResetMonth == currentMonth) {
       return this;
@@ -148,6 +164,7 @@ class UserAccountProgress {
 
     return copyWith(
       currentActiveDay: effectiveDay,
+      streakDays: missedPreviousDay ? 0 : streakDays,
       isUserCompleted:
           (dayAdvanced || calendarDayChanged) ? false : isUserCompleted,
       restoresLeft: monthChanged ? (isPro ? 5 : 3) : restoresLeft,

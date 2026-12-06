@@ -1,7 +1,13 @@
+import 'dart:io';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:streakwok/core/services/firebase_sync_service.dart';
 import 'package:streakwok/core/services/user_progress_service.dart';
+import 'package:streakwok/features/dashboard/presentation/dashboard_screen.dart';
+import 'package:streakwok/features/group/presentation/group_screen.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -86,6 +92,37 @@ void main() {
       expect(today.lastCompletedDate, '2026-11-25');
     });
 
+    test('syncForDate resets streakDays to 0 when at least one full day is missed', () {
+      const missed = UserAccountProgress(
+        accountKey: 'missed_user',
+        currentActiveDay: 3,
+        streakDays: 5,
+        isUserCompleted: true,
+        hasGroup: false,
+        lastQuotaResetMonth: '2026-11',
+        lastCompletedDate: '2026-11-24',
+      );
+
+      final twoDaysLater = missed.syncForDate(DateTime(2026, 11, 26, 8, 0));
+      expect(twoDaysLater.streakDays, 0);
+      expect(twoDaysLater.isUserCompleted, isFalse);
+    });
+
+    test('CloudGroupSnapshot.effectiveStreakForDate preserves yesterday increment and resets after full missed day', () {
+      final alive = CloudGroupSnapshot.fromMap('WOK-512', {
+        'inviteCode': 'WOK-512',
+        'groupName': 'Team Pagi',
+        'leaderUid': 'u_leader',
+        'workoutDifficulty': 'Intermediate',
+        'maxMembers': 4,
+        'streakDays': 4,
+        'lastStreakIncrementDate': '2026-11-25',
+        'members': const {},
+      });
+      expect(alive.effectiveStreakForDate(DateTime(2026, 11, 26, 9, 0)), 4);
+      expect(alive.effectiveStreakForDate(DateTime(2026, 11, 27, 9, 0)), 0);
+    });
+
     test('CloudGroupSnapshot.fromMap sorts leader first and tracks daily status', () {
       final group = CloudGroupSnapshot.fromMap('WOK-512', {
         'inviteCode': 'WOK-512',
@@ -151,6 +188,72 @@ void main() {
       );
       expect(createRes.success, isFalse);
       expect(createRes.fallbackAllowed, isTrue);
+    });
+
+    testWidgets('DashboardScreen renders real cloud groupMembers instead of dummy names', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: DashboardScreen(
+            userName: 'ihyal',
+            hasGroup: true,
+            groupName: 'Grup Asli',
+            isLeader: true,
+            isUserCompleted: true,
+            streakDays: 3,
+            groupMembers: [
+              GroupMemberItem(
+                id: 'u1',
+                initials: 'IH',
+                name: 'ihyal',
+                role: 'Leader',
+                isLeader: true,
+                isDone: true,
+                isCurrentUser: true,
+              ),
+              GroupMemberItem(
+                id: 'u2',
+                initials: 'BS',
+                name: 'budi',
+                role: 'Member',
+                isLeader: false,
+                isDone: false,
+              ),
+            ],
+            isGroupStreakLit: false,
+            onToggleWorkout: () {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('ihyal (Leader)'), findsOneWidget);
+      expect(find.text('budi'), findsOneWidget);
+      expect(find.text('waiting for members...'), findsNothing);
+      expect(find.text('tono hardija'), findsNothing);
+    });
+
+    test('UC-01 friendlyLoginError returns SDD offline message on network failures', () {
+      const expected = 'Sistem gagal terhubung, periksa jaringan Anda';
+
+      expect(
+        FirebaseSyncService.friendlyLoginError(const SocketException('No route to host')),
+        expected,
+      );
+      expect(
+        FirebaseSyncService.friendlyLoginError(
+          PlatformException(
+            code: 'network_error',
+            message: 'com.google.android.gms.common.api.ApiException: 7:',
+          ),
+        ),
+        expected,
+      );
+      expect(
+        FirebaseSyncService.friendlyLoginError(
+          FirebaseAuthException(code: 'network-request-failed'),
+        ),
+        expected,
+      );
     });
   });
 }

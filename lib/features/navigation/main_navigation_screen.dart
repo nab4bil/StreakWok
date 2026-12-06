@@ -228,10 +228,16 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         )
         .toList();
 
+    final now = DateTime.now();
     final isLeader = group.leaderUid == uid;
-    final syncedStreak = group.streakDays > _userProgress.streakDays
-        ? group.streakDays
-        : _userProgress.streakDays;
+    final syncedStreak = group.effectiveStreakForDate(now);
+    if (group.streakDays > 0 && syncedStreak == 0) {
+      unawaited(
+        FirebaseSyncService.instance.resetGroupStreakIfMissed(
+          inviteCode: group.inviteCode,
+        ),
+      );
+    }
 
     final updated = _userProgress.copyWith(
       hasGroup: true,
@@ -1169,6 +1175,12 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       restoresLeft: 5,
     );
     await _updateUserProgress(updated);
+    if (_userProgress.hasGroup && _userProgress.isLeader) {
+      await FirebaseSyncService.instance.updateGroupCapacity(
+        inviteCode: _userProgress.inviteCode,
+        maxMembers: 10,
+      );
+    }
   }
 
   Future<void> _handleRestoreQuotaChanged(int newQuota) async {
@@ -1210,6 +1222,12 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         workoutDifficulty: _userProgress.hasGroup
             ? _userProgress.workoutDifficulty
             : 'Intermediate',
+        groupMembers: _cloudMembers,
+        isGroupStreakLit: _cloudMembers == null
+            ? null
+            : ((_cloudMembers!.isNotEmpty &&
+                    _cloudMembers!.every((m) => m.isDone)) ||
+                (_cloudIsStreakRestoredToday ?? false)),
         onToggleWorkout: _onToggleWorkout,
         onAdvanceDay: _onAdvanceDay,
         onViewGroup: _switchToGroupTab,

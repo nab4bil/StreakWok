@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import '../domain/workout_plan_model.dart';
+import '../../group/presentation/group_screen.dart' show GroupMemberItem;
 import '../../workout_session/presentation/workout_session_screen.dart';
 
 class DashboardScreen extends StatefulWidget {
@@ -14,6 +15,8 @@ class DashboardScreen extends StatefulWidget {
   final int currentActiveDay;
   final int streakDays;
   final String workoutDifficulty;
+  final List<GroupMemberItem>? groupMembers;
+  final bool? isGroupStreakLit;
   final VoidCallback onToggleWorkout;
   final VoidCallback? onViewGroup;
   final VoidCallback? onJoinGroupTap;
@@ -34,6 +37,8 @@ class DashboardScreen extends StatefulWidget {
     this.currentActiveDay = 1,
     this.streakDays = 0,
     this.workoutDifficulty = 'Intermediate',
+    this.groupMembers,
+    this.isGroupStreakLit,
     required this.onToggleWorkout,
     this.onViewGroup,
     this.onJoinGroupTap,
@@ -458,6 +463,50 @@ class _DashboardScreenState extends State<DashboardScreen> {
   // CARD 1B: IN-GROUP CARD (Identik dengan group-info-card)
   Widget _buildInGroupCard(int streakDays) {
     final isDone = widget.isUserCompleted;
+    final cloudMembers = widget.groupMembers;
+    final isFlameLit = widget.isGroupStreakLit ?? isDone;
+
+    final List<Widget> memberRows;
+    if (cloudMembers != null && cloudMembers.isNotEmpty) {
+      final shown = cloudMembers.take(3).toList();
+      final overflowCount = cloudMembers.length - shown.length;
+      memberRows = [
+        for (int i = 0; i < shown.length; i++) ...[
+          if (i > 0) const SizedBox(height: 7),
+          _buildMemberText(
+            shown[i].isLeader
+                ? '${shown[i].name.toLowerCase()} (Leader)'
+                : shown[i].name.toLowerCase(),
+            isDone: shown[i].isDone,
+          ),
+        ],
+        if (overflowCount > 0) ...[
+          const SizedBox(height: 5),
+          Text(
+            '+$overflowCount more',
+            style: const TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: Color(0xFF8C949D),
+            ),
+          ),
+        ],
+      ];
+    } else if (widget.isLeader) {
+      memberRows = [
+        _buildMemberText('${widget.userName.toLowerCase()} (Leader)', isDone: isDone),
+        const SizedBox(height: 7),
+        _buildMemberText('waiting for members...', isDone: false),
+      ];
+    } else {
+      memberRows = [
+        _buildMemberText('tono hardija', isDone: true),
+        const SizedBox(height: 7),
+        _buildMemberText(widget.userName.toLowerCase(), isDone: isDone),
+        const SizedBox(height: 7),
+        _buildMemberText('mahmud buah', isDone: true),
+      ];
+    }
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
@@ -517,19 +566,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
-                  children: widget.isLeader
-                      ? [
-                          _buildMemberText('${widget.userName.toLowerCase()} (Leader)', isDone: isDone),
-                          const SizedBox(height: 7),
-                          _buildMemberText('waiting for members...', isDone: false),
-                        ]
-                      : [
-                          _buildMemberText('tono hardija', isDone: true),
-                          const SizedBox(height: 7),
-                          _buildMemberText(widget.userName.toLowerCase(), isDone: isDone),
-                          const SizedBox(height: 7),
-                          _buildMemberText('mahmud buah', isDone: true),
-                        ],
+                  children: memberRows,
                 ),
               ),
 
@@ -551,7 +588,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       width: 46,
                       height: 46,
                       child: CustomPaint(
-                        painter: _TikTokFlamePainter(isLit: isDone),
+                        painter: _TikTokFlamePainter(isLit: isFlameLit),
                       ),
                     ),
                     const SizedBox(height: 2),
@@ -560,7 +597,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       style: TextStyle(
                         fontSize: 24,
                         fontWeight: FontWeight.w900,
-                        color: isDone ? const Color(0xFFFF5722) : const Color(0xFF9CA3AF),
+                        color: isFlameLit ? const Color(0xFFFF5722) : const Color(0xFF9CA3AF),
                         letterSpacing: -0.5,
                         height: 1.0,
                       ),

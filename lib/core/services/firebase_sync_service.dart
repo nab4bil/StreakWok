@@ -1,8 +1,10 @@
+import 'dart:io';
 import 'dart:math';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'user_progress_service.dart';
 
@@ -80,6 +82,18 @@ class CloudGroupSnapshot {
   bool isRestoredOn(String dateKey) => lastRestoredDate == dateKey;
 
   bool containsMember(String uid) => members.any((m) => m.uid == uid);
+
+  /// Evaluates whether yesterday was missed without completion or restore.
+  int effectiveStreakForDate(DateTime now) {
+    if (streakDays <= 0 || lastStreakIncrementDate == null) {
+      return streakDays;
+    }
+    final parsedLast = DateTime.tryParse(lastStreakIncrementDate!);
+    if (parsedLast == null) return streakDays;
+    final lastDateOnly = DateTime(parsedLast.year, parsedLast.month, parsedLast.day);
+    final todayDateOnly = DateTime(now.year, now.month, now.day);
+    return todayDateOnly.difference(lastDateOnly).inDays >= 2 ? 0 : streakDays;
+  }
 
   factory CloudGroupSnapshot.fromMap(
     String code,
@@ -530,31 +544,16 @@ class FirebaseSyncService {
           'completedDay': currentActiveDay,
         };
 
-        final allDoneToday = rawMembers.isNotEmpty &&
-            rawMembers.values.every((val) {
-              if (val is! Map) return false;
-              return val['lastCompletedDate'] == todayKey;
-            });
-
-        int streakDays = (rawData['streakDays'] as num?)?.toInt() ?? 0;
-        String? lastInc = rawData['lastStreakIncrementDate'] as String?;
-        final lastRestored = rawData['lastRestoredDate'] as String?;
-
-        if (allDoneToday && lastInc != todayKey) {
-          streakDays++;
-          lastInc = todayKey;
-        } else if (!allDoneToday &&
-            lastInc == todayKey &&
-            lastRestored != todayKey &&
-            streakDays > 0) {
-          streakDays--;
-          lastInc = null;
-        }
+        final streakUpdate = _recalculateStreakAfterChange(
+          rawData: rawData,
+          rawMembers: rawMembers,
+          todayKey: todayKey,
+        );
 
         tx.update(docRef, {
           'members': rawMembers,
-          'streakDays': streakDays,
-          'lastStreakIncrementDate': lastInc,
+          'streakDays': streakUpdate.streakDays,
+          'lastStreakIncrementDate': streakUpdate.lastStreakIncrementDate,
           'updatedAt': FieldValue.serverTimestamp(),
         });
       });
@@ -581,10 +580,52 @@ class FirebaseSyncService {
     }
   }
 
+  Future<bool> updateGroupCapacity({
+    required String inviteCode,
+    required int maxMembers,
+  }) async {
+    if (!isAvailable) return false;
+    final code = inviteCode.trim().toUpperCase();
+    try {
+      await _db.collection('groups').doc(code).update({
+        'maxMembers': maxMembers,
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+      return true;
+    } catch (e) {
+      debugPrint('updateGroupCapacity failed: $e');
+      return false;
+    }
+  }
+
+  Future<void> resetGroupStreakIfMissed({required String inviteCode}) async {
+    if (!isAvailable) return;
+    final code = inviteCode.trim().toUpperCase();
+    final now = DateTime.now();
+    try {
+      final docRef = _db.collection('groups').doc(code);
+      await _db.runTransaction((tx) async {
+        final snap = await tx.get(docRef);
+        final rawData = snap.data();
+        if (!snap.exists || rawData == null) return;
+        final group = CloudGroupSnapshot.fromMap(code, rawData);
+        if (group.streakDays > 0 && group.effectiveStreakForDate(now) == 0) {
+          tx.update(docRef, {
+            'streakDays': 0,
+            'updatedAt': FieldValue.serverTimestamp(),
+          });
+        }
+      });
+    } catch (e) {
+      debugPrint('resetGroupStreakIfMissed failed: $e');
+    }
+  }
+
   Future<bool> restoreGroupStreak({required String inviteCode}) async {
     if (!isAvailable) return false;
     final code = inviteCode.trim().toUpperCase();
-    final todayKey = UserAccountProgress.dateKeyFor(DateTime.now());
+    final now = DateTime.now();
+    final todayKey = UserAccountProgress.dateKeyFor(now);
     try {
       final docRef = _db.collection('groups').doc(code);
       await _db.runTransaction((tx) async {
@@ -592,7 +633,8 @@ class FirebaseSyncService {
         final rawData = snap.data();
         if (!snap.exists || rawData == null) return;
 
-        int streakDays = (rawData['streakDays'] as num?)?.toInt() ?? 0;
+        final group = CloudGroupSnapshot.fromMap(code, rawData);
+        int streakDays = group.effectiveStreakForDate(now);
         String? lastInc = rawData['lastStreakIncrementDate'] as String?;
         if (lastInc != todayKey) {
           streakDays++;
@@ -619,6 +661,7 @@ class FirebaseSyncService {
   }) async {
     if (!isAvailable) return false;
     final code = inviteCode.trim().toUpperCase();
+    final todayKey = UserAccountProgress.dateKeyFor(DateTime.now());
     try {
       final docRef = _db.collection('groups').doc(code);
       await _db.runTransaction((tx) async {
@@ -637,9 +680,17 @@ class FirebaseSyncService {
           kicked.add(targetUid);
         }
 
+        final streakUpdate = _recalculateStreakAfterChange(
+          rawData: rawData,
+          rawMembers: rawMembers,
+          todayKey: todayKey,
+        );
+
         tx.update(docRef, {
           'members': rawMembers,
           'kickedUids': kicked,
+          'streakDays': streakUpdate.streakDays,
+          'lastStreakIncrementDate': streakUpdate.lastStreakIncrementDate,
           'updatedAt': FieldValue.serverTimestamp(),
         });
       });
@@ -670,6 +721,7 @@ class FirebaseSyncService {
   }) async {
     if (!isAvailable) return false;
     final code = inviteCode.trim().toUpperCase();
+    final todayKey = UserAccountProgress.dateKeyFor(DateTime.now());
     try {
       final docRef = _db.collection('groups').doc(code);
       await _db.runTransaction((tx) async {
@@ -695,9 +747,17 @@ class FirebaseSyncService {
           rawMembers[leaderUid] = nextLeader;
         }
 
+        final streakUpdate = _recalculateStreakAfterChange(
+          rawData: rawData,
+          rawMembers: rawMembers,
+          todayKey: todayKey,
+        );
+
         tx.update(docRef, {
           'members': rawMembers,
           'leaderUid': leaderUid,
+          'streakDays': streakUpdate.streakDays,
+          'lastStreakIncrementDate': streakUpdate.lastStreakIncrementDate,
           'updatedAt': FieldValue.serverTimestamp(),
         });
       });
@@ -708,16 +768,81 @@ class FirebaseSyncService {
     }
   }
 
-  String _friendlyAuthError(FirebaseAuthException e) {
-    switch (e.code) {
-      case 'operation-not-allowed':
-        return 'Login Google belum diaktifkan di Firebase Console > Authentication.';
-      case 'network-request-failed':
-        return 'Tidak ada koneksi internet untuk login Firebase.';
-      default:
-        return 'Firebase Auth error (${e.code}): ${e.message ?? 'unknown'}';
+  ({int streakDays, String? lastStreakIncrementDate})
+      _recalculateStreakAfterChange({
+    required Map<String, dynamic> rawData,
+    required Map<String, dynamic> rawMembers,
+    required String todayKey,
+  }) {
+    final now = DateTime.now();
+    final parsedGroup = CloudGroupSnapshot.fromMap('', rawData);
+    int streakDays = parsedGroup.effectiveStreakForDate(now);
+    String? lastInc = rawData['lastStreakIncrementDate'] as String?;
+    final lastRestored = rawData['lastRestoredDate'] as String?;
+
+    final allDoneToday = rawMembers.isNotEmpty &&
+        rawMembers.values.every((val) {
+          if (val is! Map) return false;
+          return val['lastCompletedDate'] == todayKey;
+        });
+
+    if (allDoneToday && lastInc != todayKey) {
+      streakDays++;
+      lastInc = todayKey;
+    } else if (!allDoneToday &&
+        lastInc == todayKey &&
+        lastRestored != todayKey &&
+        streakDays > 0) {
+      streakDays--;
+      lastInc = null;
     }
+
+    return (streakDays: streakDays, lastStreakIncrementDate: lastInc);
   }
+
+  static const String sddOfflineLoginMessage =
+      'Sistem gagal terhubung, periksa jaringan Anda';
+
+  /// Maps connectivity/login errors to the standard SDD UC-01 message when offline.
+  static String friendlyLoginError(Object error) {
+    if (error is SocketException) {
+      return sddOfflineLoginMessage;
+    }
+    if (error is FirebaseAuthException) {
+      if (error.code == 'network-request-failed') {
+        return sddOfflineLoginMessage;
+      }
+      if (error.code == 'operation-not-allowed') {
+        return 'Login Google belum diaktifkan di Firebase Console > Authentication.';
+      }
+      return 'Firebase Auth error (${error.code}): ${error.message ?? 'unknown'}';
+    }
+    if (error is FirebaseException &&
+        (error.code == 'unavailable' ||
+            error.code == 'network-request-failed')) {
+      return sddOfflineLoginMessage;
+    }
+    if (error is PlatformException) {
+      final code = error.code.toLowerCase();
+      final msg = (error.message ?? '').toLowerCase();
+      if (code == 'network_error' ||
+          msg.contains('network_error') ||
+          msg.contains('apiexception: 7') ||
+          msg.contains('network')) {
+        return sddOfflineLoginMessage;
+      }
+    }
+    final raw = error.toString().toLowerCase();
+    if (raw.contains('socketexception') ||
+        raw.contains('network_error') ||
+        raw.contains('failed host lookup') ||
+        raw.contains('network-request-failed')) {
+      return sddOfflineLoginMessage;
+    }
+    return 'Google Sign-In: $error';
+  }
+
+  String _friendlyAuthError(FirebaseAuthException e) => friendlyLoginError(e);
 
   String _friendlyFirestoreError(FirebaseException e) {
     switch (e.code) {
