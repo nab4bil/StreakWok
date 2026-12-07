@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:math';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../../core/constants/app_colors.dart';
@@ -504,13 +503,6 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     }
   }
 
-  void _onToggleGroupDemo() async {
-    final updated = _userProgress.copyWith(
-      hasGroup: !_userProgress.hasGroup,
-    );
-    await _updateUserProgress(updated);
-  }
-
   // MODAL 1: JOIN GROUP MODAL (Identik 1:1 dengan dashboard_screen.html #joinGroupModal)
   void _showJoinGroupModal(BuildContext context) {
     if (_userProgress.hasGroup) {
@@ -523,7 +515,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       return;
     }
 
-    final codeController = TextEditingController(text: 'WOK-882');
+    final codeController = TextEditingController();
     String? errorText;
 
     showModalBottomSheet(
@@ -619,7 +611,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
                       color: Color(0xFF1A1D1E),
                     ),
                     decoration: InputDecoration(
-                      hintText: 'WOK-882',
+                      hintText: 'e.g. WOK-123',
                       errorText: errorText,
                       filled: true,
                       fillColor: const Color(0xFFFAFCFB),
@@ -634,45 +626,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
                       ),
                     ),
                   ),
-                  const SizedBox(height: 12),
-
-                  if (kDebugMode) ...[
-                    // Quick simulation presets (debug/demo only)
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        children: [
-                          const Text(
-                            'Presets: ',
-                            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF8C949D)),
-                          ),
-                          const SizedBox(width: 4),
-                          _buildPresetPill('WOK-882 (Valid)', () {
-                            setModalState(() {
-                              codeController.text = 'WOK-882';
-                              errorText = null;
-                            });
-                          }),
-                          const SizedBox(width: 4),
-                          _buildPresetPill('FULL99 (Full)', () {
-                            setModalState(() {
-                              codeController.text = 'FULL99';
-                              errorText = null;
-                            });
-                          }),
-                          const SizedBox(width: 4),
-                          _buildPresetPill('WAIT07 (Cooldown)', () {
-                            setModalState(() {
-                              codeController.text = 'WAIT07';
-                              errorText = null;
-                            });
-                          }),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 18),
-                  ] else
-                    const SizedBox(height: 12),
+                  const SizedBox(height: 16),
 
                   // Submit Button
                   SizedBox(
@@ -730,7 +684,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       return;
     }
 
-    final nameController = TextEditingController(text: 'gerup ketat');
+    final nameController = TextEditingController();
     String selectedDifficulty = _userProgress.workoutDifficulty;
     final int maxCap = _userProgress.isPro ? 10 : 4;
     int capacity = 2;
@@ -828,7 +782,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
                       color: Color(0xFF1A1D1E),
                     ),
                     decoration: InputDecoration(
-                      hintText: 'e.g. gerup ketat',
+                      hintText: 'e.g. Morning Squad',
                       errorText: errorText,
                       filled: true,
                       fillColor: const Color(0xFFFAFCFB),
@@ -1034,24 +988,6 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
                   : null,
             ),
           ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildPresetPill(String label, VoidCallback onTap) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-        decoration: BoxDecoration(
-          color: const Color(0xFFF1F5F3),
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: const Color(0xFFDCE7E1)),
-        ),
-        child: Text(
-          label,
-          style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Color(0xFF4B5563)),
         ),
       ),
     );
@@ -1392,7 +1328,6 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         onViewGroup: _switchToGroupTab,
         onJoinGroupTap: () => _showJoinGroupModal(context),
         onCreateGroupTap: () => _showCreateGroupModal(context),
-        onToggleGroupState: _onToggleGroupDemo,
         onWorkoutCompletedSession: _onWorkoutCompletedSession,
         onRecordWorkoutSession: _recordCompletedWorkoutSession,
         onSoloDifficultyChanged: _handleDifficultyChanged,

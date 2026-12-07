@@ -113,10 +113,8 @@ class _GroupScreenState extends State<GroupScreen>
     with SingleTickerProviderStateMixin {
   // State untuk Join/Create Tab (saat hasGroup == false)
   int _noGroupTab = 0; // 0 = Join Group, 1 = Create Group
-  final TextEditingController _joinCodeController =
-      TextEditingController(text: 'WOK-882');
-  final TextEditingController _createNameController =
-      TextEditingController(text: 'gerup ketat');
+  final TextEditingController _joinCodeController = TextEditingController();
+  final TextEditingController _createNameController = TextEditingController();
   String _createDifficulty = 'Intermediate';
   int _createCapacity = 4;
   String? _joinFeedback;
@@ -1778,7 +1776,7 @@ class _GroupScreenState extends State<GroupScreen>
                                     color: Color(0xFF1A1D1E),
                                   ),
                                   decoration: InputDecoration(
-                                    hintText: 'WOK-882',
+                                    hintText: 'e.g. WOK-123',
                                     filled: true,
                                     fillColor: const Color(0xFFFAFCFB),
                                     contentPadding: const EdgeInsets.symmetric(
@@ -1795,32 +1793,6 @@ class _GroupScreenState extends State<GroupScreen>
                                     ),
                                   ),
                                 ),
-                                if (kDebugMode) ...[
-                                  const SizedBox(height: 14),
-                                  const Text(
-                                    'SIMULATION QUICK PRESETS:',
-                                    style: TextStyle(
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.w700,
-                                      color: Color(0xFF64748B),
-                                      letterSpacing: 0.5,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 6),
-                                  Wrap(
-                                    spacing: 6,
-                                    runSpacing: 6,
-                                    children: [
-                                      _buildSimPill('WOK-882',
-                                          'WOK-882 (Valid: gerup ketat)'),
-                                      _buildSimPill(
-                                          'FULL99', 'FULL99 (Group Full)'),
-                                      _buildSimPill(
-                                          'WAIT07', 'WAIT07 (On Cooldown)'),
-                                    ],
-                                  ),
-                                ],
-
                                 if (_joinFeedback != null) ...[
                                   const SizedBox(height: 12),
                                   Container(
@@ -1919,7 +1891,7 @@ class _GroupScreenState extends State<GroupScreen>
                                       fontWeight: FontWeight.w700,
                                       color: Color(0xFF1A1D1E)),
                                   decoration: InputDecoration(
-                                    hintText: 'e.g. gerup ketat',
+                                    hintText: 'e.g. Morning Squad',
                                     filled: true,
                                     fillColor: const Color(0xFFFAFCFB),
                                     contentPadding: const EdgeInsets.symmetric(
@@ -2096,32 +2068,6 @@ class _GroupScreenState extends State<GroupScreen>
                     ),
             ),
           ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildSimPill(String code, String label) {
-    return GestureDetector(
-      onTap: () {
-        setState(() {
-          _joinCodeController.text = code;
-          _joinFeedback = null;
-        });
-      },
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(6),
-          border: Border.all(color: const Color(0xFFE2E8F0)),
-        ),
-        child: Text(
-          label,
-          style: const TextStyle(
-              fontSize: 10,
-              fontWeight: FontWeight.w600,
-              color: Color(0xFF475569)),
         ),
       ),
     );

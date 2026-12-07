@@ -1,5 +1,4 @@
 import 'package:flutter/cupertino.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import '../domain/workout_plan_model.dart';
@@ -22,7 +21,6 @@ class DashboardScreen extends StatefulWidget {
   final VoidCallback? onViewGroup;
   final VoidCallback? onJoinGroupTap;
   final VoidCallback? onCreateGroupTap;
-  final VoidCallback? onToggleGroupState;
   final VoidCallback? onAdvanceDay;
   final VoidCallback? onWorkoutCompletedSession;
   final void Function(WorkoutDayPlan plan, int durationSeconds, int totalReps)?
@@ -46,7 +44,6 @@ class DashboardScreen extends StatefulWidget {
     this.onViewGroup,
     this.onJoinGroupTap,
     this.onCreateGroupTap,
-    this.onToggleGroupState,
     this.onAdvanceDay,
     this.onWorkoutCompletedSession,
     this.onRecordWorkoutSession,
@@ -513,36 +510,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         ],
                       ),
                     ),
-                    // State Switch Pill (debug / demo helper only)
-                    if (kDebugMode)
-                      GestureDetector(
-                        onTap: widget.onToggleGroupState,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFF1F5F3),
-                            borderRadius: BorderRadius.circular(20),
-                            border: Border.all(color: const Color(0xFFDCE7E1)),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(Icons.swap_horiz, size: 14, color: Color(0xFF4B5563)),
-                              const SizedBox(width: 4),
-                              Text(
-                                widget.hasGroup ? '⇄ In Group' : '⇄ No Group',
-                                style: const TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w700,
-                                  color: Color(0xFF4B5563),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
                     if (!widget.hasGroup) ...[
-                      if (kDebugMode) const SizedBox(width: 8),
                       Tooltip(
                         message: 'Workout Difficulty (${widget.workoutDifficulty})',
                         child: Material(
