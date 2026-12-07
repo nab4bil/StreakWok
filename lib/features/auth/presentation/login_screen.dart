@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/services/firebase_sync_service.dart';
 import '../../../core/services/user_progress_service.dart';
+import '../../dashboard/domain/workout_plan_model.dart';
 import '../../navigation/main_navigation_screen.dart';
 
 class LoginScreen extends StatefulWidget {
@@ -311,49 +312,16 @@ class _LoginScreenState extends State<LoginScreen> {
                         // Sanitasi spasi ganda
                         final sanitized = rawInput.replaceAll(RegExp(r'\s+'), ' ');
 
-                        // Simpan profile name untuk akun ini
-                        await UserProgressService.saveUsername(accountKey, sanitized);
-
-                        final prefs = await SharedPreferences.getInstance();
-                        await prefs.setBool('is_logged_in', true);
-                        await prefs.setString('user_name', sanitized);
-                        await prefs.setString('user_email', googleUser.email);
-                        await prefs.setString('user_id', googleUser.id);
-                        if (firebaseUid != null) {
-                          await prefs.setString('firebase_uid', firebaseUid);
-                        }
-
-                        // Inisialisasi progress akun baru (Day 1, Streak 0)
-                        final initialProgress = UserAccountProgress(
-                          accountKey: accountKey,
-                          currentActiveDay: 1,
-                          streakDays: 0,
-                          isUserCompleted: false,
-                          hasGroup: false,
-                        );
-                        await UserProgressService.saveProgress(initialProgress);
-                        if (firebaseUid != null) {
-                          await FirebaseSyncService.instance.saveUserProfile(
-                            uid: firebaseUid,
-                            progress: initialProgress,
-                            username: sanitized,
-                            email: googleUser.email,
-                          );
-                        }
-
                         if (!modalContext.mounted) return;
                         Navigator.pop(modalContext);
 
                         if (!mounted) return;
-                        Navigator.pushReplacement(
-                          context,
-                          MaterialPageRoute(
-                            builder: (context) => MainNavigationScreen(
-                              userName: sanitized,
-                              userEmail: googleUser.email,
-                              userId: googleUser.id,
-                            ),
-                          ),
+                        _showSelectInitialDifficultyBottomSheet(
+                          this.context,
+                          accountKey: accountKey,
+                          sanitizedName: sanitized,
+                          googleUser: googleUser,
+                          firebaseUid: firebaseUid,
                         );
                       },
                       style: ElevatedButton.styleFrom(
@@ -365,7 +333,7 @@ class _LoginScreenState extends State<LoginScreen> {
                         ),
                       ),
                       child: const Text(
-                        'Continue to StreakWok',
+                        'Continue',
                         style: TextStyle(
                           fontSize: 15,
                           fontWeight: FontWeight.w700,
@@ -374,6 +342,269 @@ class _LoginScreenState extends State<LoginScreen> {
                     ),
                   ),
                 ],
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  void _showSelectInitialDifficultyBottomSheet(
+    BuildContext context, {
+    required String accountKey,
+    required String sanitizedName,
+    required GoogleSignInAccount googleUser,
+    String? firebaseUid,
+  }) {
+    String selectedDifficulty = WorkoutDifficultySpec.intermediateSpec.label;
+    bool isSaving = false;
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      isDismissible: false,
+      enableDrag: false,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (modalContext) {
+        return StatefulBuilder(
+          builder: (context, setModalState) {
+            return PopScope(
+              canPop: false,
+              child: SingleChildScrollView(
+                padding: EdgeInsets.only(
+                  left: 24,
+                  right: 24,
+                  top: 24,
+                  bottom: MediaQuery.of(modalContext).viewInsets.bottom + 24,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 44,
+                        height: 5,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFE2E8F0),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+                    Row(
+                      children: [
+                        Container(
+                          width: 48,
+                          height: 48,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFE8F9F3),
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                          child: const Center(
+                            child: Icon(
+                              Icons.fitness_center_rounded,
+                              color: Color(0xFF00D09E),
+                              size: 24,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 14),
+                        const Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Choose Difficulty',
+                                style: TextStyle(
+                                  fontSize: 19,
+                                  fontWeight: FontWeight.w800,
+                                  color: Color(0xFF1A1D1E),
+                                ),
+                              ),
+                              SizedBox(height: 3),
+                              Text(
+                                'Pick your starting workout intensity. You can change it later.',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  color: Color(0xFF6E7880),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 18),
+                    ...WorkoutDifficultySpec.all.map((spec) {
+                      final isSelected = spec.label == selectedDifficulty;
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 10),
+                        child: Material(
+                          color: Colors.transparent,
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(14),
+                            onTap: isSaving
+                                ? null
+                                : () {
+                                    setModalState(() {
+                                      selectedDifficulty = spec.label;
+                                    });
+                                  },
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 12,
+                              ),
+                              decoration: BoxDecoration(
+                                color: isSelected
+                                    ? const Color(0xFFE8F9F3)
+                                    : const Color(0xFFF8FAFC),
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(
+                                  color: isSelected
+                                      ? const Color(0xFF00D09E)
+                                      : const Color(0xFFE2E8F0),
+                                  width: isSelected ? 1.5 : 1,
+                                ),
+                              ),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          spec.label,
+                                          style: const TextStyle(
+                                            fontSize: 14.5,
+                                            fontWeight: FontWeight.w700,
+                                            color: Color(0xFF1A1D1E),
+                                          ),
+                                        ),
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          spec.summaryLabel,
+                                          style: const TextStyle(
+                                            fontSize: 12,
+                                            color: Color(0xFF6E7880),
+                                            fontWeight: FontWeight.w500,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  Icon(
+                                    isSelected
+                                        ? Icons.check_circle_rounded
+                                        : Icons.radio_button_unchecked_rounded,
+                                    color: isSelected
+                                        ? const Color(0xFF00D09E)
+                                        : const Color(0xFFB6C2BC),
+                                    size: 22,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    }),
+                    const SizedBox(height: 14),
+                    SizedBox(
+                      width: double.infinity,
+                      height: 48,
+                      child: ElevatedButton(
+                        onPressed: isSaving
+                            ? null
+                            : () async {
+                                setModalState(() => isSaving = true);
+
+                                await UserProgressService.saveUsername(
+                                  accountKey,
+                                  sanitizedName,
+                                );
+
+                                final prefs =
+                                    await SharedPreferences.getInstance();
+                                await prefs.setBool('is_logged_in', true);
+                                await prefs.setString(
+                                  'user_name',
+                                  sanitizedName,
+                                );
+                                await prefs.setString(
+                                  'user_email',
+                                  googleUser.email,
+                                );
+                                await prefs.setString('user_id', googleUser.id);
+                                if (firebaseUid != null) {
+                                  await prefs.setString(
+                                    'firebase_uid',
+                                    firebaseUid,
+                                  );
+                                }
+
+                                final initialProgress = UserAccountProgress(
+                                  accountKey: accountKey,
+                                  currentActiveDay: 1,
+                                  streakDays: 0,
+                                  personalStreakDays: 0,
+                                  isUserCompleted: false,
+                                  hasGroup: false,
+                                  workoutDifficulty: selectedDifficulty,
+                                );
+                                await UserProgressService.saveProgress(
+                                  initialProgress,
+                                );
+                                if (firebaseUid != null) {
+                                  await FirebaseSyncService.instance
+                                      .saveUserProfile(
+                                    uid: firebaseUid,
+                                    progress: initialProgress,
+                                    username: sanitizedName,
+                                    email: googleUser.email,
+                                  );
+                                }
+
+                                if (!modalContext.mounted) return;
+                                Navigator.pop(modalContext);
+
+                                if (!mounted) return;
+                                Navigator.pushReplacement(
+                                  this.context,
+                                  MaterialPageRoute(
+                                    builder: (context) => MainNavigationScreen(
+                                      userName: sanitizedName,
+                                      userEmail: googleUser.email,
+                                      userId: googleUser.id,
+                                    ),
+                                  ),
+                                );
+                              },
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF00D09E),
+                          foregroundColor: Colors.white,
+                          elevation: 0,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                        child: const Text(
+                          'Continue to StreakWok',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             );
           },

@@ -198,8 +198,8 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       final kickedProgress = _userProgress.copyWith(
         hasGroup: false,
         isLeader: false,
+        streakDays: _userProgress.personalStreakDays,
         cooldownUntil: cooldownEnd,
-        workoutDifficulty: 'Intermediate',
         clearGroupCreatedAt: true,
       );
       await _updateUserProgress(kickedProgress);
@@ -304,19 +304,33 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     _ensureGroupWatcher();
   }
 
+  int get _effectivePersonalStreak => _userProgress.hasGroup
+      ? _userProgress.personalStreakDays
+      : (_userProgress.personalStreakDays > _userProgress.streakDays
+          ? _userProgress.personalStreakDays
+          : _userProgress.streakDays);
+
   void _onToggleWorkout() async {
     final newCompleted = !_userProgress.isUserCompleted;
     int newStreak = _userProgress.streakDays;
+    int newPersonalStreak = _effectivePersonalStreak;
     if (newCompleted) {
       newStreak += 1;
+      if (!_userProgress.hasGroup) {
+        newPersonalStreak += 1;
+      }
     } else {
       newStreak = (newStreak > 0) ? newStreak - 1 : 0;
+      if (!_userProgress.hasGroup) {
+        newPersonalStreak = (newPersonalStreak > 0) ? newPersonalStreak - 1 : 0;
+      }
     }
     final todayKey = UserAccountProgress.dateKeyFor(DateTime.now());
 
     final updated = _userProgress.copyWith(
       isUserCompleted: newCompleted,
       streakDays: newStreak,
+      personalStreakDays: newPersonalStreak,
       lastCompletedDate: newCompleted ? todayKey : null,
       clearLastCompletedDate: !newCompleted,
     );
@@ -339,10 +353,14 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     int durationSeconds,
     int totalReps,
   ) async {
-    final newStreak = _userProgress.isUserCompleted
-        ? _userProgress.streakDays
-        : _userProgress.streakDays + 1;
     final todayKey = UserAccountProgress.dateKeyFor(DateTime.now());
+    final currentPersonal = _effectivePersonalStreak;
+    final newPersonalStreak = _userProgress.lastCompletedDate == todayKey
+        ? (currentPersonal > 0 ? currentPersonal : 1)
+        : currentPersonal + 1;
+    final newGroupOrActiveStreak = _userProgress.isUserCompleted
+        ? _userProgress.streakDays
+        : (_userProgress.hasGroup ? _userProgress.streakDays : newPersonalStreak);
 
     final entry = WorkoutHistoryEntry(
       dayNumber: plan.dayNumber,
@@ -356,7 +374,8 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
 
     final updated = _userProgress.copyWith(
       isUserCompleted: true,
-      streakDays: newStreak,
+      streakDays: newGroupOrActiveStreak,
+      personalStreakDays: newPersonalStreak,
       lastCompletedDate: todayKey,
       workoutHistory: [..._userProgress.workoutHistory, entry],
     );
@@ -968,6 +987,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       return 'Anda belum bisa bergabung grup selama 7 hari';
     }
 
+    final savedPersonal = _effectivePersonalStreak;
     final uid = _firebaseUid;
     if (uid != null && FirebaseSyncService.instance.isAvailable) {
       final res = await FirebaseSyncService.instance.joinGroup(
@@ -979,7 +999,10 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       );
       if (res.success && res.group != null) {
         await _onCloudGroupSnapshot(res.group!, uid);
-        final updated = _userProgress.copyWith(clearCooldown: true);
+        final updated = _userProgress.copyWith(
+          clearCooldown: true,
+          personalStreakDays: savedPersonal,
+        );
         await _updateUserProgress(updated);
         if (!mounted) return null;
         setState(() {
@@ -1000,6 +1023,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         inviteCode: inputCode,
         memberCount: 3,
         maxMembers: 4,
+        personalStreakDays: savedPersonal,
         clearCooldown: true,
         groupCreatedAt: _userProgress.groupCreatedAt ?? DateTime.now(),
       );
@@ -1027,6 +1051,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       return 'Group name cannot be empty';
     }
 
+    final savedPersonal = _effectivePersonalStreak;
     final uid = _firebaseUid;
     if (uid != null && FirebaseSyncService.instance.isAvailable) {
       final res = await FirebaseSyncService.instance.createGroup(
@@ -1035,8 +1060,8 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         groupName: cleanName,
         difficulty: difficulty,
         capacity: capacity,
-        isUserCompleted: _userProgress.isUserCompleted,
-        streakDays: _userProgress.streakDays,
+        isUserCompleted: false,
+        streakDays: 0,
       );
       if (res.success && res.group != null) {
         final updated = _userProgress.copyWith(
@@ -1047,6 +1072,10 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
           memberCount: res.group!.members.length,
           maxMembers: res.group!.maxMembers,
           workoutDifficulty: res.group!.workoutDifficulty,
+          currentActiveDay: 1,
+          streakDays: 0,
+          personalStreakDays: savedPersonal,
+          isUserCompleted: false,
           groupCreatedAt: res.group!.createdAt ?? DateTime.now(),
           clearCooldown: true,
         );
@@ -1072,6 +1101,10 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       memberCount: 1,
       maxMembers: capacity,
       workoutDifficulty: difficulty,
+      currentActiveDay: 1,
+      streakDays: 0,
+      personalStreakDays: savedPersonal,
+      isUserCompleted: false,
       groupCreatedAt: DateTime.now(),
       clearCooldown: true,
     );
@@ -1098,8 +1131,8 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     final updated = _userProgress.copyWith(
       hasGroup: false,
       isLeader: false,
+      streakDays: _userProgress.personalStreakDays,
       cooldownUntil: cooldownEnd,
-      workoutDifficulty: 'Intermediate',
       clearGroupCreatedAt: true,
     );
     await _updateUserProgress(updated);
@@ -1219,9 +1252,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         hasGroup: _userProgress.hasGroup,
         groupName: _userProgress.groupName,
         isLeader: _userProgress.isLeader,
-        workoutDifficulty: _userProgress.hasGroup
-            ? _userProgress.workoutDifficulty
-            : 'Intermediate',
+        workoutDifficulty: _userProgress.workoutDifficulty,
         groupMembers: _cloudMembers,
         isGroupStreakLit: _cloudMembers == null
             ? null
@@ -1236,6 +1267,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         onToggleGroupState: _onToggleGroupDemo,
         onWorkoutCompletedSession: _onWorkoutCompletedSession,
         onRecordWorkoutSession: _recordCompletedWorkoutSession,
+        onSoloDifficultyChanged: _handleDifficultyChanged,
       ),
       GroupScreen(
         userName: _activeUserName,
@@ -1276,7 +1308,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       HistoryScreen(
         onBackPressed: () => _navigateToTab(0),
         historyEntries: _userProgress.workoutHistory,
-        currentStreakDays: _userProgress.streakDays,
+        currentStreakDays: _effectivePersonalStreak,
       ),
       ProfileScreen(
         userName: _activeUserName,

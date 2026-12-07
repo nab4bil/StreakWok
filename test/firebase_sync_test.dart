@@ -80,6 +80,7 @@ void main() {
         accountKey: 'solo_user',
         currentActiveDay: 2,
         streakDays: 2,
+        personalStreakDays: 2,
         isUserCompleted: true,
         hasGroup: false,
         lastQuotaResetMonth: '2026-11',
@@ -88,8 +89,13 @@ void main() {
 
       final today = yesterdayCompleted.syncForDate(DateTime(2026, 11, 26, 7, 30));
       expect(today.isUserCompleted, isFalse);
+      expect(today.currentActiveDay, 3);
       expect(today.streakDays, 2);
+      expect(today.personalStreakDays, 2);
       expect(today.lastCompletedDate, '2026-11-25');
+
+      final incompleteDay = today.syncForDate(DateTime(2026, 11, 27, 7, 30));
+      expect(incompleteDay.currentActiveDay, 3);
     });
 
     test('syncForDate resets streakDays to 0 when at least one full day is missed', () {
@@ -97,6 +103,7 @@ void main() {
         accountKey: 'missed_user',
         currentActiveDay: 3,
         streakDays: 5,
+        personalStreakDays: 5,
         isUserCompleted: true,
         hasGroup: false,
         lastQuotaResetMonth: '2026-11',
@@ -105,7 +112,60 @@ void main() {
 
       final twoDaysLater = missed.syncForDate(DateTime(2026, 11, 26, 8, 0));
       expect(twoDaysLater.streakDays, 0);
+      expect(twoDaysLater.personalStreakDays, 0);
+      expect(twoDaysLater.currentActiveDay, 4);
       expect(twoDaysLater.isUserCompleted, isFalse);
+    });
+
+    test('personalStreakDays stays independent when new group streak starts at 0', () {
+      const solo = UserAccountProgress(
+        accountKey: 'solo_runner',
+        currentActiveDay: 4,
+        streakDays: 4,
+        personalStreakDays: 4,
+        isUserCompleted: true,
+        hasGroup: false,
+        workoutDifficulty: 'Beginner',
+      );
+
+      final withNewGroup = solo.copyWith(
+        hasGroup: true,
+        groupName: 'Fresh Squad',
+        isLeader: true,
+        streakDays: 0,
+        personalStreakDays: solo.personalStreakDays,
+        isUserCompleted: false,
+        workoutDifficulty: 'Intermediate',
+      );
+
+      final decoded = UserAccountProgress.fromMap(
+        'solo_runner',
+        withNewGroup.toMap(),
+      );
+      expect(decoded.hasGroup, isTrue);
+      expect(decoded.streakDays, 0);
+      expect(decoded.personalStreakDays, 4);
+      expect(decoded.workoutDifficulty, 'Intermediate');
+
+      final newCloudGroup = CloudGroupSnapshot.fromMap('WOK-001', {
+        'inviteCode': 'WOK-001',
+        'groupName': 'Fresh Squad',
+        'leaderUid': 'u1',
+        'workoutDifficulty': 'Intermediate',
+        'maxMembers': 4,
+        'streakDays': 0,
+        'members': {
+          'u1': {
+            'name': 'solo_runner',
+            'initials': 'SR',
+            'isLeader': true,
+            'lastCompletedDate': null,
+            'completedDay': 1,
+          },
+        },
+      });
+      expect(newCloudGroup.streakDays, 0);
+      expect(newCloudGroup.effectiveStreakForDate(DateTime(2026, 11, 26)), 0);
     });
 
     test('CloudGroupSnapshot.effectiveStreakForDate preserves yesterday increment and resets after full missed day', () {
@@ -254,6 +314,59 @@ void main() {
         ),
         expected,
       );
+    });
+
+    testWidgets('DashboardScreen shows solo difficulty gear when not in group and hides it when in group', (tester) async {
+      String? chosenDifficulty;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: DashboardScreen(
+            userName: 'ihyal',
+            hasGroup: false,
+            isUserCompleted: false,
+            streakDays: 2,
+            workoutDifficulty: 'Intermediate',
+            onToggleWorkout: () {},
+            onSoloDifficultyChanged: (val) => chosenDifficulty = val,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final gearBtn = find.byKey(const Key('solo_difficulty_settings_btn'));
+      expect(gearBtn, findsOneWidget);
+
+      await tester.tap(gearBtn);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Workout Difficulty'), findsOneWidget);
+      expect(find.text('Beginner'), findsOneWidget);
+      expect(find.text('Intermediate'), findsOneWidget);
+      expect(find.text('Advanced'), findsOneWidget);
+
+      await tester.tap(find.text('Advanced'));
+      await tester.pumpAndSettle();
+      expect(chosenDifficulty, 'Advanced');
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: DashboardScreen(
+            userName: 'ihyal',
+            hasGroup: true,
+            groupName: 'Grup Asli',
+            isLeader: true,
+            isUserCompleted: false,
+            streakDays: 3,
+            workoutDifficulty: 'Intermediate',
+            onToggleWorkout: () {},
+            onSoloDifficultyChanged: (val) => chosenDifficulty = val,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('solo_difficulty_settings_btn')), findsNothing);
     });
   });
 }

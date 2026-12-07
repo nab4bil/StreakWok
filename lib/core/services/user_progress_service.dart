@@ -72,6 +72,7 @@ class UserAccountProgress {
   final DateTime? groupCreatedAt;
   final String? lastQuotaResetMonth;
   final String? lastCompletedDate;
+  final int personalStreakDays;
 
   const UserAccountProgress({
     required this.accountKey,
@@ -92,6 +93,7 @@ class UserAccountProgress {
     this.groupCreatedAt,
     this.lastQuotaResetMonth,
     this.lastCompletedDate,
+    this.personalStreakDays = 0,
   });
 
   static String monthKeyFor(DateTime date) =>
@@ -128,15 +130,19 @@ class UserAccountProgress {
     return elapsedDay > clampedStored ? elapsedDay : clampedStored;
   }
 
-  /// Menyelaraskan pergantian hari program (UC-08), reset streak bila bolong >= 1 hari penuh,
-  /// & reset kuota restore bulanan (UC-12).
+  /// Menyelaraskan pergantian hari program (UC-08) untuk solo maupun grup,
+  /// reset streak bila bolong >= 1 hari penuh, & reset kuota restore bulanan (UC-12).
   UserAccountProgress syncForDate(DateTime now) {
     final currentMonth = monthKeyFor(now);
     final todayKey = dateKeyFor(now);
-    final effectiveDay = computeEffectiveActiveDay(now: now);
-    final bool dayAdvanced = effectiveDay > currentActiveDay;
     final bool calendarDayChanged =
         lastCompletedDate != null && lastCompletedDate != todayKey;
+    final int effectiveDay = hasGroup
+        ? computeEffectiveActiveDay(now: now)
+        : ((isUserCompleted && calendarDayChanged)
+            ? (currentActiveDay.clamp(1, 30) + 1).clamp(1, 30)
+            : currentActiveDay.clamp(1, 30));
+    final bool dayAdvanced = effectiveDay > currentActiveDay;
     final bool monthChanged =
         lastQuotaResetMonth != null && lastQuotaResetMonth != currentMonth;
 
@@ -148,7 +154,7 @@ class UserAccountProgress {
             DateTime(parsedLast.year, parsedLast.month, parsedLast.day);
         final todayDateOnly = DateTime(now.year, now.month, now.day);
         if (todayDateOnly.difference(lastDateOnly).inDays >= 2 &&
-            streakDays > 0) {
+            (streakDays > 0 || personalStreakDays > 0)) {
           missedPreviousDay = true;
         }
       }
@@ -165,6 +171,7 @@ class UserAccountProgress {
     return copyWith(
       currentActiveDay: effectiveDay,
       streakDays: missedPreviousDay ? 0 : streakDays,
+      personalStreakDays: missedPreviousDay ? 0 : personalStreakDays,
       isUserCompleted:
           (dayAdvanced || calendarDayChanged) ? false : isUserCompleted,
       restoresLeft: monthChanged ? (isPro ? 5 : 3) : restoresLeft,
@@ -202,6 +209,7 @@ class UserAccountProgress {
     String? lastQuotaResetMonth,
     String? lastCompletedDate,
     bool clearLastCompletedDate = false,
+    int? personalStreakDays,
   }) {
     return UserAccountProgress(
       accountKey: accountKey ?? this.accountKey,
@@ -225,6 +233,7 @@ class UserAccountProgress {
       lastCompletedDate: clearLastCompletedDate
           ? null
           : (lastCompletedDate ?? this.lastCompletedDate),
+      personalStreakDays: personalStreakDays ?? this.personalStreakDays,
     );
   }
 
@@ -234,6 +243,7 @@ class UserAccountProgress {
         'accountKey': accountKey,
         'currentActiveDay': currentActiveDay,
         'streakDays': streakDays,
+        'personalStreakDays': personalStreakDays,
         'isUserCompleted': isUserCompleted,
         'hasGroup': hasGroup,
         'groupName': groupName,
@@ -292,6 +302,8 @@ class UserAccountProgress {
           groupCreatedRaw != null ? DateTime.tryParse(groupCreatedRaw) : null,
       lastQuotaResetMonth: map['lastQuotaResetMonth'] as String?,
       lastCompletedDate: map['lastCompletedDate'] as String?,
+      personalStreakDays:
+          (map['personalStreakDays'] as num?)?.toInt() ?? 0,
     );
   }
 }
@@ -384,6 +396,8 @@ class UserProgressService {
             prefs.getString('progress_${accountKey}_last_quota_reset_month'),
         lastCompletedDate:
             prefs.getString('progress_${accountKey}_last_completed_date'),
+        personalStreakDays:
+            prefs.getInt('progress_${accountKey}_personal_streak_days') ?? 0,
       );
       _memoryCache[accountKey] = loaded;
       return loaded;
@@ -412,6 +426,7 @@ class UserProgressService {
     final key = progress.accountKey;
     await prefs.setInt('progress_${key}_current_day', progress.currentActiveDay);
     await prefs.setInt('progress_${key}_streak_days', progress.streakDays);
+    await prefs.setInt('progress_${key}_personal_streak_days', progress.personalStreakDays);
     await prefs.setBool('progress_${key}_is_completed', progress.isUserCompleted);
     await prefs.setBool('progress_${key}_has_group', progress.hasGroup);
     await prefs.setString('progress_${key}_group_name', progress.groupName);

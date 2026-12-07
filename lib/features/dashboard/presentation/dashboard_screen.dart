@@ -26,6 +26,7 @@ class DashboardScreen extends StatefulWidget {
   final VoidCallback? onWorkoutCompletedSession;
   final void Function(WorkoutDayPlan plan, int durationSeconds, int totalReps)?
       onRecordWorkoutSession;
+  final ValueChanged<String>? onSoloDifficultyChanged;
 
   const DashboardScreen({
     super.key,
@@ -47,6 +48,7 @@ class DashboardScreen extends StatefulWidget {
     this.onAdvanceDay,
     this.onWorkoutCompletedSession,
     this.onRecordWorkoutSession,
+    this.onSoloDifficultyChanged,
   });
 
   @override
@@ -162,7 +164,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           userName: widget.userName,
           initialExerciseIndex: initialExerciseIndex,
           initialSetIndex: initialSetIndex,
-          difficulty: widget.hasGroup ? widget.workoutDifficulty : 'Intermediate',
+          difficulty: widget.workoutDifficulty,
         ),
       ),
     );
@@ -200,6 +202,135 @@ class _DashboardScreenState extends State<DashboardScreen> {
         }
       });
     }
+  }
+
+  void _showSoloDifficultySheet() {
+    final activeSpec = WorkoutDifficultySpec.fromLabel(widget.workoutDifficulty);
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) {
+        return Container(
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+          decoration: const BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+          ),
+          child: SafeArea(
+            top: false,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                Center(
+                  child: Container(
+                    width: 40,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFE0E5E2),
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                const Text(
+                  'Workout Difficulty',
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFF1A1D1E),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                const Text(
+                  'Choose the intensity for your solo workouts.',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: Color(0xFF6E7880),
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                ...WorkoutDifficultySpec.all.map((spec) {
+                  final isSelected = spec.label == activeSpec.label;
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Material(
+                      color: Colors.transparent,
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(14),
+                        onTap: () {
+                          widget.onSoloDifficultyChanged?.call(spec.label);
+                          Navigator.pop(sheetContext);
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 12,
+                          ),
+                          decoration: BoxDecoration(
+                            color: isSelected
+                                ? const Color(0xFFE6FAF4)
+                                : const Color(0xFFF6F8F7),
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: isSelected
+                                  ? const Color(0xFF00D09E)
+                                  : const Color(0xFFE6ECE8),
+                              width: isSelected ? 1.5 : 1,
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      spec.label,
+                                      style: const TextStyle(
+                                        fontSize: 14.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: Color(0xFF1A1D1E),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      spec.summaryLabel,
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        color: Color(0xFF6E7880),
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Icon(
+                                isSelected
+                                    ? Icons.check_circle_rounded
+                                    : Icons.radio_button_unchecked_rounded,
+                                color: isSelected
+                                    ? const Color(0xFF00D09E)
+                                    : const Color(0xFFB6C2BC),
+                                size: 22,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                }),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
   }
 
   void _showRestDayDialog(WorkoutDayPlan plan) {
@@ -382,6 +513,36 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           ),
                         ),
                       ),
+                    if (!widget.hasGroup) ...[
+                      if (kDebugMode) const SizedBox(width: 8),
+                      Tooltip(
+                        message: 'Workout Difficulty (${widget.workoutDifficulty})',
+                        child: Material(
+                          color: Colors.transparent,
+                          child: InkWell(
+                            key: const Key('solo_difficulty_settings_btn'),
+                            borderRadius: BorderRadius.circular(14),
+                            onTap: _showSoloDifficultySheet,
+                            child: Container(
+                              width: 38,
+                              height: 38,
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFF1F5F3),
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(
+                                  color: const Color(0xFFDCE7E1),
+                                ),
+                              ),
+                              child: const Icon(
+                                Icons.settings_rounded,
+                                size: 20,
+                                color: Color(0xFF1A1D1E),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),

@@ -350,7 +350,6 @@ class FirebaseSyncService {
     try {
       final random = Random();
       final now = DateTime.now();
-      final todayKey = UserAccountProgress.dateKeyFor(now);
 
       for (int attempt = 0; attempt < 6; attempt++) {
         final code = 'WOK-${100 + random.nextInt(900)}';
@@ -366,7 +365,7 @@ class FirebaseSyncService {
             name: cleanName,
             initials: initialsFor(cleanName),
             isLeader: true,
-            lastCompletedDate: isUserCompleted ? todayKey : null,
+            lastCompletedDate: null,
             completedDay: 1,
           ).toMap();
 
@@ -377,9 +376,9 @@ class FirebaseSyncService {
             'workoutDifficulty': difficulty,
             'maxMembers': capacity,
             'createdAt': now.toIso8601String(),
-            'streakDays': streakDays,
+            'streakDays': 0,
             'lastRestoredDate': null,
-            'lastStreakIncrementDate': isUserCompleted ? todayKey : null,
+            'lastStreakIncrementDate': null,
             'members': {uid: memberMap},
             'kickedUids': <String>[],
             'updatedAt': FieldValue.serverTimestamp(),
