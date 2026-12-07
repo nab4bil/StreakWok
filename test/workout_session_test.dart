@@ -222,4 +222,51 @@ void main() {
 
     expect(sessionCompletedCalled, isTrue);
   });
+
+  testWidgets('Resume preserves initialElapsedSeconds and initialTotalReps when exiting with Do It Later', (tester) async {
+    WorkoutSessionResult? poppedResult;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: ElevatedButton(
+              onPressed: () async {
+                poppedResult = await Navigator.push<WorkoutSessionResult>(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => const WorkoutSessionScreen(
+                      dayPlan: testPlan,
+                      userName: 'Tester',
+                      initialExerciseIndex: 0,
+                      initialElapsedSeconds: 42,
+                      initialTotalReps: 10,
+                    ),
+                  ),
+                );
+              },
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Open'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pump(const Duration(milliseconds: 500));
+
+    // Tap Back icon -> Do It Later
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pump();
+    await tester.tap(find.text('Do It Later'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    expect(poppedResult, isNotNull);
+    expect(poppedResult!.action, WorkoutSessionExitAction.doItLater);
+    expect(poppedResult!.durationSeconds, greaterThanOrEqualTo(42));
+    expect(poppedResult!.totalReps, 10);
+  });
 }

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:streakwok/features/profile/presentation/profile_screen.dart';
 
 void main() {
@@ -183,7 +184,10 @@ void main() {
     testWidgets('5. ProfileScreen renders cleanly on 411dp narrow viewport with long group name without overflow', (WidgetTester tester) async {
       tester.view.physicalSize = const Size(1080, 2400);
       tester.view.devicePixelRatio = 2.625;
-      addTearDown(() => tester.view.resetPhysicalSize());
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
 
       await tester.pumpWidget(
         const MaterialApp(
@@ -215,6 +219,51 @@ void main() {
 
       expect(find.text('Pro Active'), findsOneWidget);
       expect(find.text('10 Members Capacity'), findsOneWidget);
+    });
+
+    testWidgets('6. Sign Out clears session keys (user_name, user_email, user_id, firebase_uid) in SharedPreferences', (WidgetTester tester) async {
+      SharedPreferences.setMockInitialValues({
+        'is_logged_in': true,
+        'has_group': true,
+        'firebase_uid': 'uid_123',
+        'user_name': 'ihyal',
+        'user_email': 'ihyal@streakwok.id',
+        'user_id': 'gid_123',
+      });
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: ProfileScreen(
+            userName: 'ihyal',
+            hasGroup: true,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.scrollUntilVisible(
+        find.text('Sign Out'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(find.text('Sign Out'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Sign Out'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Sign Out').last);
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getBool('is_logged_in'), isFalse);
+      expect(prefs.getBool('has_group'), isFalse);
+      expect(prefs.getString('firebase_uid'), isNull);
+      expect(prefs.getString('user_name'), isNull);
+      expect(prefs.getString('user_email'), isNull);
+      expect(prefs.getString('user_id'), isNull);
+      expect(find.text('Continue with Google'), findsOneWidget);
     });
   });
 }

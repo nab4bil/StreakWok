@@ -51,6 +51,8 @@ class WorkoutSessionScreen extends StatefulWidget {
   final String userName;
   final int initialExerciseIndex;
   final int initialSetIndex;
+  final int initialElapsedSeconds;
+  final int initialTotalReps;
   final String? difficulty;
   final bool? enableLiveCamera;
 
@@ -61,6 +63,8 @@ class WorkoutSessionScreen extends StatefulWidget {
     this.userName = 'User',
     this.initialExerciseIndex = 0,
     this.initialSetIndex = 1,
+    this.initialElapsedSeconds = 0,
+    this.initialTotalReps = 0,
     this.difficulty,
     this.enableLiveCamera,
   });
@@ -173,6 +177,8 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
       _currentExerciseIndex = widget.initialExerciseIndex;
     }
     _currentSet = widget.initialSetIndex.clamp(1, _totalSets);
+    _totalElapsedSeconds = widget.initialElapsedSeconds;
+    _sessionTotalReps = widget.initialTotalReps;
     _restSecondsRemaining = _defaultRestSeconds;
 
     _poseAnalyzer = ExercisePoseAnalyzer(exerciseName: _currentExerciseName);
@@ -666,6 +672,8 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
           dayNumber: widget.dayPlan.dayNumber,
           exerciseIndex: _currentExerciseIndex,
           setIndex: _currentSet,
+          durationSeconds: _totalElapsedSeconds,
+          totalReps: _sessionTotalReps,
         ),
       );
     } else if (selectedAction == WorkoutSessionExitAction.quit) {

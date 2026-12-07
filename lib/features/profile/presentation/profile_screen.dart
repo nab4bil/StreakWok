@@ -53,7 +53,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   void _handleLogout(BuildContext context) {
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (dialogContext) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
         title: const Text(
           'Confirm Logout',
@@ -65,28 +65,33 @@ class _ProfileScreenState extends State<ProfileScreen> {
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context),
+            onPressed: () => Navigator.pop(dialogContext),
             child: const Text('Cancel', style: TextStyle(color: Colors.grey, fontWeight: FontWeight.w600)),
           ),
           ElevatedButton(
             onPressed: () async {
-              Navigator.pop(context); // close dialog
+              Navigator.pop(dialogContext);
 
-              // 1. Reset Google Play Services & Firebase Auth cache so the account picker always opens on next sign-in
-              try {
-                await GoogleSignIn().signOut();
-              } catch (_) {}
-              await FirebaseSyncService.instance.signOut();
-
-              // 2. Clear login session state
+              // 1. Clear login session state immediately (keep per-account progress_* intact)
               final prefs = await SharedPreferences.getInstance();
               await prefs.setBool('is_logged_in', false);
               await prefs.setBool('has_group', false);
               await prefs.remove('firebase_uid');
+              await prefs.remove('user_name');
+              await prefs.remove('user_email');
+              await prefs.remove('user_id');
 
-              if (!context.mounted) return;
+              // 2. Reset Google Play Services & Firebase Auth cache so the account picker opens next sign-in
+              try {
+                await GoogleSignIn()
+                    .signOut()
+                    .timeout(const Duration(seconds: 2));
+              } catch (_) {}
+              await FirebaseSyncService.instance.signOut();
+
+              if (!mounted) return;
               Navigator.pushAndRemoveUntil(
-                context,
+                this.context,
                 MaterialPageRoute(builder: (context) => const LoginScreen()),
                 (route) => false,
               );

@@ -448,5 +448,75 @@ void main() {
       expect(find.text('START'), findsOneWidget);
       expect(find.text('DONE'), findsNothing);
     });
+
+    testWidgets('GroupHistoryScreen uses real groupLogs when enabled and GroupScreen displays real bestStreakDays', (tester) async {
+      tester.view.physicalSize = const Size(1080, 2400);
+      tester.view.devicePixelRatio = 2.625;
+      addTearDown(() => tester.view.resetPhysicalSize());
+
+      final logs = [
+        GroupActivityLogEntry(
+          dateKey: '2026-11-25',
+          dayNumber: 2,
+          category: 'Lower Body',
+          exerciseNames: const ['Squat', 'Lunges', 'Leg Raises'],
+          completedMemberNames: const ['ihyal'],
+          totalMembers: 2,
+          isRestored: false,
+          completedAt: DateTime(2026, 11, 25, 10, 0),
+        ),
+      ];
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: GroupHistoryScreen(
+            groupName: 'Tim Real',
+            isLeader: false,
+            userName: 'ihyal',
+            groupLogs: logs,
+            useRealGroupLogs: true,
+            historyEntries: [
+              WorkoutHistoryEntry(
+                dayNumber: 1,
+                category: 'Solo Only',
+                exerciseNames: const ['Push-up', 'Plank'],
+                completedAt: DateTime(2026, 11, 20, 8, 0),
+                durationSeconds: 120,
+              ),
+            ],
+            referenceDate: DateTime(2026, 11, 25),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.scrollUntilVisible(
+        find.text('Day 2 | Squat • Lunges • Leg Raises'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('Day 2 | Squat • Lunges • Leg Raises'), findsOneWidget);
+      expect(find.text('1/2 Active'), findsOneWidget);
+      expect(find.text('2/2 Active'), findsNothing);
+      expect(find.text('Day 1 | Push-up • Plank'), findsNothing);
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: GroupScreen(
+              userName: 'ihyal',
+              hasGroup: true,
+              isLeader: false,
+              streakDays: 3,
+              bestStreakDays: 9,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Group Best: 9'), findsOneWidget);
+      expect(find.text('Group Best: 14'), findsNothing);
+    });
   });
 }

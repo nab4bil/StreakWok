@@ -42,6 +42,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   List<GroupMemberItem>? _cloudMembers;
   bool? _cloudIsStreakRestoredToday;
   String? _cloudLastStreakIncrementDate;
+  List<GroupActivityLogEntry> _cloudGroupLogs = const [];
 
   String get _accountKey => UserProgressService.getAccountKey(
         email: widget.userEmail,
@@ -171,11 +172,13 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       _watchedGroupCode = null;
       if (_cloudMembers != null ||
           _cloudIsStreakRestoredToday != null ||
-          _cloudLastStreakIncrementDate != null) {
+          _cloudLastStreakIncrementDate != null ||
+          _cloudGroupLogs.isNotEmpty) {
         setState(() {
           _cloudMembers = null;
           _cloudIsStreakRestoredToday = null;
           _cloudLastStreakIncrementDate = null;
+          _cloudGroupLogs = const [];
         });
       }
       return;
@@ -206,6 +209,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       groupName: 'gerup ketat',
       inviteCode: '',
       streakDays: _effectivePersonalStreak,
+      groupBestStreakDays: 0,
       isUserCompleted: _userProgress.lastCompletedDate == todayKey,
       clearGroupCreatedAt: true,
     );
@@ -215,6 +219,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       _cloudMembers = null;
       _cloudIsStreakRestoredToday = null;
       _cloudLastStreakIncrementDate = null;
+      _cloudGroupLogs = const [];
     });
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
@@ -240,12 +245,16 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         groupName: 'gerup ketat',
         inviteCode: '',
         streakDays: _userProgress.personalStreakDays,
+        groupBestStreakDays: 0,
         isUserCompleted: _userProgress.lastCompletedDate == todayKey,
         cooldownUntil: cooldownEnd,
         clearGroupCreatedAt: true,
       );
       await _updateUserProgress(kickedProgress);
       if (!mounted) return;
+      setState(() {
+        _cloudGroupLogs = const [];
+      });
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('You were removed from the group (7-day cooldown active).'),
@@ -293,6 +302,8 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       workoutDifficulty: group.workoutDifficulty,
       groupCreatedAt: group.createdAt ?? _userProgress.groupCreatedAt,
       streakDays: syncedStreak,
+      groupBestStreakDays:
+          group.bestStreakDays > syncedStreak ? group.bestStreakDays : syncedStreak,
       isUserCompleted: isDoneInGroupToday,
     ).syncForDate(now);
 
@@ -303,6 +314,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       _cloudMembers = mappedMembers;
       _cloudIsStreakRestoredToday = group.isRestoredOn(todayKey);
       _cloudLastStreakIncrementDate = group.lastStreakIncrementDate;
+      _cloudGroupLogs = group.activityLogs;
     });
   }
 
@@ -466,6 +478,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         userName: _activeUserName,
         isCompletedToday: true,
         currentActiveDay: nextActiveDay,
+        completedDayNumber: plan.dayNumber,
       );
     }
   }
@@ -1153,6 +1166,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
           workoutDifficulty: res.group!.workoutDifficulty,
           currentActiveDay: 1,
           streakDays: 0,
+          groupBestStreakDays: 0,
           personalStreakDays: savedPersonal,
           isUserCompleted: false,
           groupCreatedAt: res.group!.createdAt ?? DateTime.now(),
@@ -1182,6 +1196,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       workoutDifficulty: difficulty,
       currentActiveDay: 1,
       streakDays: 0,
+      groupBestStreakDays: 0,
       personalStreakDays: savedPersonal,
       isUserCompleted: false,
       groupCreatedAt: DateTime.now(),
@@ -1214,11 +1229,17 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       groupName: 'gerup ketat',
       inviteCode: '',
       streakDays: _userProgress.personalStreakDays,
+      groupBestStreakDays: 0,
       isUserCompleted: _userProgress.lastCompletedDate == todayKey,
       cooldownUntil: cooldownEnd,
       clearGroupCreatedAt: true,
     );
     await _updateUserProgress(updated);
+    if (mounted) {
+      setState(() {
+        _cloudGroupLogs = const [];
+      });
+    }
 
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
@@ -1328,6 +1349,26 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final List<GroupMemberItem>? effectiveMembers = _userProgress.hasGroup
+        ? (_cloudMembers ??
+            [
+              GroupMemberItem(
+                id: _firebaseUid ?? 'local_me',
+                initials: FirebaseSyncService.initialsFor(_activeUserName),
+                name: _activeUserName,
+                role: _userProgress.isLeader ? 'Leader' : 'Member',
+                isLeader: _userProgress.isLeader,
+                isCurrentUser: true,
+                isDone: _userProgress.isUserCompleted,
+              ),
+            ])
+        : null;
+    final int? effectiveBestStreak = _userProgress.hasGroup
+        ? (_userProgress.groupBestStreakDays > _userProgress.streakDays
+            ? _userProgress.groupBestStreakDays
+            : _userProgress.streakDays)
+        : null;
+
     final List<Widget> screens = [
       DashboardScreen(
         userName: _activeUserName,
@@ -1340,7 +1381,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         groupName: _userProgress.groupName,
         isLeader: _userProgress.isLeader,
         workoutDifficulty: _userProgress.workoutDifficulty,
-        groupMembers: _cloudMembers,
+        groupMembers: effectiveMembers,
         isGroupStreakLit: _cloudMembers == null
             ? null
             : ((_cloudMembers!.isNotEmpty &&
@@ -1379,6 +1420,11 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         groupCreatedAt: _userProgress.groupCreatedAt,
         workoutDifficulty: _userProgress.workoutDifficulty,
         workoutHistory: _userProgress.workoutHistory,
+        groupActivityLogs: (_firebaseUid != null &&
+                FirebaseSyncService.instance.isAvailable)
+            ? _cloudGroupLogs
+            : null,
+        bestStreakDays: effectiveBestStreak,
         onUpgradePro: _handleUpgradePro,
         onRestoreQuotaChanged: _handleRestoreQuotaChanged,
         onDifficultyChanged: _handleDifficultyChanged,
@@ -1386,7 +1432,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         onJoinGroupAsync: _handleJoinGroupFromScreenAsync,
         onCreateGroup: _handleCreateGroupFromScreen,
         onLeaveGroup: _handleLeaveGroup,
-        cloudMembers: _cloudMembers,
+        cloudMembers: effectiveMembers,
         cloudIsStreakRestoredToday: _cloudIsStreakRestoredToday,
         onStreakRestoredToday: _handleStreakRestoredToday,
         onKickMemberItem: _handleKickMemberItem,

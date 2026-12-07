@@ -192,7 +192,21 @@ void main() {
         'maxMembers': 4,
         'createdAt': DateTime(2026, 11, 24).toIso8601String(),
         'streakDays': 5,
+        'bestStreakDays': 9,
         'lastRestoredDate': '2026-11-26',
+        'dailyLogs': {
+          '2026-11-26': {
+            'dateKey': '2026-11-26',
+            'dayNumber': 2,
+            'category': 'Lower Body',
+            'exerciseNames': ['Squat', 'Lunges', 'Leg Raises'],
+            'isRestDay': false,
+            'completedMemberNames': ['nabil'],
+            'totalMembers': 2,
+            'isRestored': true,
+            'completedAt': DateTime(2026, 11, 26, 18, 0).toIso8601String(),
+          },
+        },
         'members': {
           'u_member': {
             'name': 'budi santoso',
@@ -215,6 +229,10 @@ void main() {
       expect(group.groupName, 'Team Pagi');
       expect(group.workoutDifficulty, 'Beginner');
       expect(group.streakDays, 5);
+      expect(group.bestStreakDays, 9);
+      expect(group.activityLogs.length, 1);
+      expect(group.activityLogs.first.completedMemberNames, ['nabil']);
+      expect(group.activityLogs.first.totalMembers, 2);
       expect(group.isRestoredOn('2026-11-26'), isTrue);
       expect(group.members.length, 2);
       expect(group.members.first.uid, 'u_leader');
@@ -408,6 +426,26 @@ void main() {
 
       expect(find.text('DONE'), findsOneWidget);
       expect(find.text('START'), findsNothing);
+    });
+
+    testWidgets('DashboardScreen does not show dummy member names when offline without cloudMembers', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: DashboardScreen(
+            userName: 'ihyal',
+            hasGroup: true,
+            isLeader: false,
+            isUserCompleted: false,
+            streakDays: 2,
+            onToggleWorkout: () {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('ihyal'), findsOneWidget);
+      expect(find.text('tono hardija'), findsNothing);
+      expect(find.text('mahmud buah'), findsNothing);
     });
   });
 }

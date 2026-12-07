@@ -63,6 +63,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
   int? _pausedDayNumber;
   int? _pausedExerciseIndex;
   int? _pausedSetIndex;
+  int _pausedElapsedSeconds = 0;
+  int _pausedTotalReps = 0;
 
   static const double _cardHeight = 99.0;
   static const double _cardSpacing = 14.0;
@@ -147,10 +149,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
       final isPaused = _pausedDayNumber == plan.dayNumber;
       final initialIndex = isPaused ? (_pausedExerciseIndex ?? 0) : 0;
       final initialSet = isPaused ? (_pausedSetIndex ?? 1) : 1;
+      final initialElapsed = isPaused ? _pausedElapsedSeconds : 0;
+      final initialReps = isPaused ? _pausedTotalReps : 0;
       _startInteractiveWorkoutSession(
         plan,
         initialExerciseIndex: initialIndex,
         initialSetIndex: initialSet,
+        initialElapsedSeconds: initialElapsed,
+        initialTotalReps: initialReps,
       );
     } else {
       widget.onToggleWorkout();
@@ -161,6 +167,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
     WorkoutDayPlan plan, {
     int initialExerciseIndex = 0,
     int initialSetIndex = 1,
+    int initialElapsedSeconds = 0,
+    int initialTotalReps = 0,
   }) async {
     final result = await Navigator.push<WorkoutSessionResult>(
       context,
@@ -170,6 +178,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
           userName: widget.userName,
           initialExerciseIndex: initialExerciseIndex,
           initialSetIndex: initialSetIndex,
+          initialElapsedSeconds: initialElapsedSeconds,
+          initialTotalReps: initialTotalReps,
           difficulty: widget.workoutDifficulty,
         ),
       ),
@@ -182,6 +192,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
         _pausedDayNumber = null;
         _pausedExerciseIndex = null;
         _pausedSetIndex = null;
+        _pausedElapsedSeconds = 0;
+        _pausedTotalReps = 0;
       });
       if (widget.onRecordWorkoutSession != null) {
         widget.onRecordWorkoutSession!(
@@ -198,6 +210,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
         _pausedDayNumber = result.dayNumber;
         _pausedExerciseIndex = result.exerciseIndex;
         _pausedSetIndex = result.setIndex;
+        _pausedElapsedSeconds = result.durationSeconds;
+        _pausedTotalReps = result.totalReps;
       });
     } else if (result.action == WorkoutSessionExitAction.quit) {
       setState(() {
@@ -205,6 +219,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
           _pausedDayNumber = null;
           _pausedExerciseIndex = null;
           _pausedSetIndex = null;
+          _pausedElapsedSeconds = 0;
+          _pausedTotalReps = 0;
         }
       });
     }
@@ -657,19 +673,19 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ),
         ],
       ];
-    } else if (widget.isLeader) {
-      memberRows = [
-        _buildMemberText('${widget.userName.toLowerCase()} (Leader)', isDone: isDone),
-        const SizedBox(height: 7),
-        _buildMemberText('waiting for members...', isDone: false),
-      ];
     } else {
       memberRows = [
-        _buildMemberText('tono hardija', isDone: true),
+        _buildMemberText(
+          widget.isLeader
+              ? '${widget.userName.toLowerCase()} (Leader)'
+              : widget.userName.toLowerCase(),
+          isDone: isDone,
+        ),
         const SizedBox(height: 7),
-        _buildMemberText(widget.userName.toLowerCase(), isDone: isDone),
-        const SizedBox(height: 7),
-        _buildMemberText('mahmud buah', isDone: true),
+        _buildMemberText(
+          widget.isLeader ? 'waiting for members...' : 'syncing members...',
+          isDone: false,
+        ),
       ];
     }
 

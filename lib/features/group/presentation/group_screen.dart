@@ -39,6 +39,8 @@ class GroupScreen extends StatefulWidget {
   final DateTime? groupCreatedAt;
   final String workoutDifficulty;
   final List<WorkoutHistoryEntry> workoutHistory;
+  final List<GroupActivityLogEntry>? groupActivityLogs;
+  final int? bestStreakDays;
   final VoidCallback? onUpgradePro;
   final Future<bool> Function(String planLabel)? onProcessUpgradePayment;
   final ValueChanged<int>? onRestoreQuotaChanged;
@@ -64,6 +66,8 @@ class GroupScreen extends StatefulWidget {
     this.groupCreatedAt,
     this.workoutDifficulty = 'Intermediate',
     this.workoutHistory = const [],
+    this.groupActivityLogs,
+    this.bestStreakDays,
     this.onUpgradePro,
     this.onProcessUpgradePayment,
     this.onRestoreQuotaChanged,
@@ -684,6 +688,16 @@ class _GroupScreenState extends State<GroupScreen>
   }
 
   void _navigateToGroupHistory() {
+    final created = widget.groupCreatedAt;
+    final DateTime? cutoff = created != null
+        ? DateTime(created.year, created.month, created.day)
+        : null;
+    final scopedHistory = cutoff != null
+        ? widget.workoutHistory
+            .where((entry) => !entry.completedAt.isBefore(cutoff))
+            .toList()
+        : widget.workoutHistory;
+
     Navigator.push(
       context,
       MaterialPageRoute(
@@ -692,7 +706,9 @@ class _GroupScreenState extends State<GroupScreen>
           isLeader: widget.isLeader,
           userName: widget.userName,
           isUserCompleted: widget.isUserCompleted,
-          historyEntries: widget.workoutHistory,
+          historyEntries: scopedHistory,
+          groupLogs: widget.groupActivityLogs ?? const [],
+          useRealGroupLogs: widget.groupActivityLogs != null,
           memberNames: _members.map((m) => m.name).toList(),
         ),
       ),
@@ -1441,9 +1457,7 @@ class _GroupScreenState extends State<GroupScreen>
                                     ],
                                   ),
                                   Text(
-                                    widget.isLeader
-                                        ? 'Group Best: $streakDays'
-                                        : 'Group Best: 14',
+                                    'Group Best: ${(widget.bestStreakDays != null && widget.bestStreakDays! > streakDays) ? widget.bestStreakDays! : streakDays}',
                                     style: const TextStyle(
                                       fontSize: 11,
                                       fontWeight: FontWeight.w600,
