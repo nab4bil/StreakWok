@@ -11,9 +11,9 @@ dependencies:
     sdk: flutter
 
   # Firebase Services & Google Sign-In (Official SDD Architecture)
-  firebase_core: ^2.24.2
-  firebase_auth: ^4.16.0
-  cloud_firestore: ^4.14.0
+  firebase_core: ^3.15.2
+  firebase_auth: ^5.7.0
+  cloud_firestore: ^5.6.12
   google_sign_in: ^6.2.1
 
   # Computer Vision & Sensor Pipelines (MediaPipe via Google ML Kit)
