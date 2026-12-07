@@ -8,6 +8,8 @@ class GroupHistoryScreen extends StatefulWidget {
   final String userName;
   final bool isUserCompleted;
   final List<WorkoutHistoryEntry> historyEntries;
+  final List<GroupActivityLogEntry> groupLogs;
+  final bool useRealGroupLogs;
   final List<String> memberNames;
   final DateTime? referenceDate;
 
@@ -18,6 +20,8 @@ class GroupHistoryScreen extends StatefulWidget {
     this.userName = 'rudi musikal',
     this.isUserCompleted = false,
     this.historyEntries = const [],
+    this.groupLogs = const [],
+    this.useRealGroupLogs = false,
     this.memberNames = const [],
     this.referenceDate,
   });
@@ -50,6 +54,16 @@ class _GroupHistoryScreenState extends State<GroupHistoryScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final bool showingGroupLogs =
+        widget.useRealGroupLogs || widget.groupLogs.isNotEmpty;
+    final monthGroupLogs = widget.groupLogs
+        .where(
+          (e) =>
+              e.completedAt.year == _displayedMonth.year &&
+              e.completedAt.month == _displayedMonth.month,
+        )
+        .toList()
+      ..sort((a, b) => b.completedAt.compareTo(a.completedAt));
     final monthEntries = widget.historyEntries
         .where(
           (e) =>
@@ -63,6 +77,8 @@ class _GroupHistoryScreenState extends State<GroupHistoryScreen> {
     final activeMembers = widget.memberNames.isNotEmpty
         ? widget.memberNames
         : [widget.userName.toLowerCase()];
+    final bool isEmptyMonth =
+        showingGroupLogs ? monthGroupLogs.isEmpty : monthEntries.isEmpty;
 
     return Scaffold(
       backgroundColor: const Color(0xFFFAFCFB),
@@ -188,7 +204,9 @@ class _GroupHistoryScreenState extends State<GroupHistoryScreen> {
                           ],
                         ),
                         const SizedBox(height: 12),
-                        _buildGroupCalendarGrid(monthEntries),
+                        showingGroupLogs
+                            ? _buildGroupCalendarGridFromLogs(monthGroupLogs)
+                            : _buildGroupCalendarGrid(monthEntries),
                       ],
                     ),
                   ),
@@ -207,7 +225,7 @@ class _GroupHistoryScreenState extends State<GroupHistoryScreen> {
                   ),
                   const SizedBox(height: 12),
 
-                  if (monthEntries.isEmpty)
+                  if (isEmptyMonth)
                     Container(
                       padding: const EdgeInsets.symmetric(
                           vertical: 36, horizontal: 20),
@@ -251,6 +269,31 @@ class _GroupHistoryScreenState extends State<GroupHistoryScreen> {
                         ),
                       ),
                     )
+                  else if (showingGroupLogs)
+                    for (int i = 0; i < monthGroupLogs.length; i++) ...[
+                      if (i > 0) const SizedBox(height: 12),
+                      if (monthGroupLogs[i].isRestDay)
+                        _buildRestDayCard(
+                          title: monthGroupLogs[i].formattedTitle,
+                          date: DateFormat('EEEE, MMM d, yyyy')
+                              .format(monthGroupLogs[i].completedAt),
+                        )
+                      else
+                        _buildGroupActivityCard(
+                          title: monthGroupLogs[i].formattedTitle,
+                          date: DateFormat('EEEE, MMM d, yyyy')
+                              .format(monthGroupLogs[i].completedAt),
+                          statusText: monthGroupLogs[i].isRestored &&
+                                  monthGroupLogs[i].completedMemberNames.length <
+                                      monthGroupLogs[i].totalMembers
+                              ? 'Restored (${monthGroupLogs[i].completedMemberNames.length}/${monthGroupLogs[i].totalMembers})'
+                              : '${monthGroupLogs[i].completedMemberNames.length}/${monthGroupLogs[i].totalMembers} Active',
+                          isSuccess: monthGroupLogs[i].isCompleteOrRestored,
+                          members: monthGroupLogs[i].completedMemberNames.isNotEmpty
+                              ? monthGroupLogs[i].completedMemberNames
+                              : const ['Restored Streak'],
+                        ),
+                    ]
                   else
                     for (int i = 0; i < monthEntries.length; i++) ...[
                       if (i > 0) const SizedBox(height: 12),
@@ -283,15 +326,28 @@ class _GroupHistoryScreenState extends State<GroupHistoryScreen> {
   }
 
   Widget _buildGroupCalendarGrid(List<WorkoutHistoryEntry> monthEntries) {
+    final byDay = <int, bool>{};
+    for (final entry in monthEntries) {
+      byDay[entry.completedAt.day] = entry.isRestDay;
+    }
+    return _buildCalendarGridByDayMap(byDay);
+  }
+
+  Widget _buildGroupCalendarGridFromLogs(List<GroupActivityLogEntry> logs) {
+    final byDay = <int, bool>{};
+    for (final log in logs) {
+      if (log.isCompleteOrRestored || log.completedMemberNames.isNotEmpty) {
+        byDay[log.completedAt.day] = log.isRestDay;
+      }
+    }
+    return _buildCalendarGridByDayMap(byDay);
+  }
+
+  Widget _buildCalendarGridByDayMap(Map<int, bool> entriesByDay) {
     final daysInMonth =
         DateUtils.getDaysInMonth(_displayedMonth.year, _displayedMonth.month);
     final leadingEmpty =
         DateTime(_displayedMonth.year, _displayedMonth.month, 1).weekday % 7;
-
-    final entriesByDay = <int, WorkoutHistoryEntry>{};
-    for (final entry in monthEntries) {
-      entriesByDay[entry.completedAt.day] = entry;
-    }
 
     final today = _today;
     final isCurrentMonth = today.year == _displayedMonth.year &&
@@ -303,14 +359,14 @@ class _GroupHistoryScreenState extends State<GroupHistoryScreen> {
     }
 
     for (int day = 1; day <= daysInMonth; day++) {
-      final entry = entriesByDay[day];
+      final hasEntry = entriesByDay.containsKey(day);
       final isActiveToday = isCurrentMonth && today.day == day;
       cells.add(
         _DayCell(
           '$day',
-          isDone: entry != null,
+          isDone: hasEntry,
           isActiveToday: isActiveToday,
-          isRest: entry?.isRestDay ?? false,
+          isRest: entriesByDay[day] ?? false,
         ),
       );
     }

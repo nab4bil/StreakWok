@@ -246,14 +246,14 @@ Berikut adalah 13 penjabaran tabel deskripsi dari masing-masing fungsi *Use Case
 | :--- | :--- |
 | **Primary Actor** | User, Leader Grup |
 | **Supporting Actor** | - |
-| **Preconditions** | Pengguna sudah masuk ke dalam sebuah grup. |
-| **Postconditions** | Kalender 30 hari termasuk siklus workout dan rest tertampil di layar. |
+| **Preconditions** | Pengguna sudah login ke aplikasi (baik dalam mode solo tanpa grup maupun sudah bergabung dalam grup). |
+| **Postconditions** | Kalender 30 hari termasuk siklus workout dan rest tertampil di layar dan pengguna dapat melakukan latihan hari aktif. |
 
 **Flow of Activities**
 | Actor Input | System Response |
 | :--- | :--- |
-| 1. Pengguna membuka tab kalender workout. | 1. Sistem menghitung selisih hari ini dan tanggal awal grup dibentuk |
-| | 2. Sistem merender 30 blok kalender dengan menandai blok hari ini. |
+| 1. Pengguna membuka tab kalender workout (Home). | 1. Jika pengguna belum memiliki grup, sistem menampilkan progres hari aktif solo dan menyimpan difficulty pilihan pribadi; jika sudah dalam grup, sistem menyinkronkan indeks hari dari tanggal awal grup dibentuk (`groupCreatedAt`). |
+| | 2. Sistem merender 30 blok kalender dengan menandai blok hari aktif dan mengizinkan pengguna memulai sesi workout. |
 
 **Exception & Related Flow**
 | Tipe | Keterangan |

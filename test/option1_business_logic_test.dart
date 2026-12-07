@@ -65,7 +65,7 @@ void main() {
 
   group('Target Difficulty Multi-Set Workout Progression', () {
     testWidgets(
-        'Beginner difficulty enforces 3 sets, 8 Push-up reps, 45s rest, and 6/6 summary',
+        'Beginner difficulty enforces 3 sets, 8 Push-up reps, 45s rest, and 6 exercises summary',
         (tester) async {
       const plan = WorkoutDayPlan(
         dayNumber: 1,
@@ -119,7 +119,8 @@ void main() {
       }
 
       expect(find.text('Workout Completed!'), findsOneWidget);
-      expect(find.text('6/6'), findsOneWidget);
+      expect(find.text('6'), findsOneWidget);
+      expect(find.text('6/6'), findsNothing);
     });
 
     testWidgets(

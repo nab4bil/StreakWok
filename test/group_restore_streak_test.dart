@@ -149,5 +149,72 @@ void main() {
       expect(find.byKey(const Key('restore_streak_btn')), findsNothing);
       expect(find.textContaining('Upgraded to StreakWok Pro!'), findsOneWidget);
     });
+
+    testWidgets('3. Broken-streak Pro upgrade syncs onStreakRestoredToday once without racing onRestoreQuotaChanged, and respects Leader-only capacity', (WidgetTester tester) async {
+      int upgradeCalls = 0;
+      int restoreSyncCalls = 0;
+      int quotaChangedCalls = 0;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: GroupScreen(
+              userName: 'ambaroni',
+              isLeader: false,
+              maxMembers: 4,
+              isUserCompleted: true,
+              isPastDeadline: true,
+              initialRestoresLeft: 0,
+              onUpgradePro: () => upgradeCalls++,
+              onStreakRestoredToday: () => restoreSyncCalls++,
+              onRestoreQuotaChanged: (_) => quotaChangedCalls++,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('restore_streak_btn')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('proceed_upgrade_pro_btn')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('confirm_upgrade_pro_btn')));
+      await tester.pump();
+      await tester.pumpAndSettle();
+
+      expect(upgradeCalls, 1);
+      expect(restoreSyncCalls, 1);
+      expect(quotaChangedCalls, 0);
+      expect(find.text('5 / 5'), findsOneWidget);
+      // Non-leader Pro member keeps group's Firestore capacity (4), not fake 10
+      expect(find.text('3 / 4'), findsOneWidget);
+      expect(find.text('3 / 10'), findsNothing);
+    });
+
+    testWidgets('4. Tapping streak flame icon does not toggle fake restore state without confirmation', (WidgetTester tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: GroupScreen(
+              userName: 'ambaroni',
+              isLeader: true,
+              isUserCompleted: true,
+              isPastDeadline: true,
+              initialRestoresLeft: 3,
+              streakDays: 5,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('restore_streak_btn')), findsOneWidget);
+      await tester.tap(find.text('5'));
+      await tester.pumpAndSettle();
+
+      // Streak must remain broken and restore quota untouched
+      expect(find.byKey(const Key('restore_streak_btn')), findsOneWidget);
+      expect(find.text('3 / 3'), findsOneWidget);
+    });
   });
 }

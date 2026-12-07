@@ -52,6 +52,77 @@ class WorkoutHistoryEntry {
   }
 }
 
+/// Model log harian nyata untuk Group History (tersinkronisasi per tanggal di grup)
+class GroupActivityLogEntry {
+  final String dateKey;
+  final int dayNumber;
+  final String category;
+  final List<String> exerciseNames;
+  final bool isRestDay;
+  final List<String> completedMemberNames;
+  final int totalMembers;
+  final bool isRestored;
+  final DateTime completedAt;
+
+  const GroupActivityLogEntry({
+    required this.dateKey,
+    required this.dayNumber,
+    required this.category,
+    required this.exerciseNames,
+    this.isRestDay = false,
+    this.completedMemberNames = const [],
+    this.totalMembers = 1,
+    this.isRestored = false,
+    required this.completedAt,
+  });
+
+  String get formattedTitle => isRestDay
+      ? 'Day $dayNumber | Rest & Recovery'
+      : 'Day $dayNumber | ${exerciseNames.join(' • ')}';
+
+  bool get isCompleteOrRestored =>
+      isRestored ||
+      (totalMembers > 0 && completedMemberNames.length >= totalMembers);
+
+  Map<String, dynamic> toMap() => {
+        'dateKey': dateKey,
+        'dayNumber': dayNumber,
+        'category': category,
+        'exerciseNames': exerciseNames,
+        'isRestDay': isRestDay,
+        'completedMemberNames': completedMemberNames,
+        'totalMembers': totalMembers,
+        'isRestored': isRestored,
+        'completedAt': completedAt.toIso8601String(),
+      };
+
+  factory GroupActivityLogEntry.fromMap(
+    String key,
+    Map<String, dynamic> map,
+  ) {
+    final parsedDate = DateTime.tryParse((map['completedAt'] as String?) ?? '') ??
+        DateTime.tryParse(key) ??
+        DateTime.now();
+    return GroupActivityLogEntry(
+      dateKey: (map['dateKey'] as String?) ?? key,
+      dayNumber: (map['dayNumber'] as num?)?.toInt() ?? 1,
+      category: (map['category'] as String?) ?? 'Workout',
+      exerciseNames: (map['exerciseNames'] as List<dynamic>?)
+              ?.map((e) => e.toString())
+              .toList() ??
+          const [],
+      isRestDay: (map['isRestDay'] as bool?) ?? false,
+      completedMemberNames: (map['completedMemberNames'] as List<dynamic>?)
+              ?.map((e) => e.toString())
+              .toList() ??
+          const [],
+      totalMembers: (map['totalMembers'] as num?)?.toInt() ?? 1,
+      isRestored: (map['isRestored'] as bool?) ?? false,
+      completedAt: parsedDate,
+    );
+  }
+}
+
 /// Model progres harian & streak spesifik per akun pengguna
 class UserAccountProgress {
   final String accountKey;
@@ -71,6 +142,9 @@ class UserAccountProgress {
   final String workoutDifficulty;
   final DateTime? groupCreatedAt;
   final String? lastQuotaResetMonth;
+  final String? lastCompletedDate;
+  final int personalStreakDays;
+  final int groupBestStreakDays;
 
   const UserAccountProgress({
     required this.accountKey,
@@ -90,10 +164,16 @@ class UserAccountProgress {
     this.workoutDifficulty = 'Intermediate',
     this.groupCreatedAt,
     this.lastQuotaResetMonth,
+    this.lastCompletedDate,
+    this.personalStreakDays = 0,
+    this.groupBestStreakDays = 0,
   });
 
   static String monthKeyFor(DateTime date) =>
       '${date.year}-${date.month.toString().padLeft(2, '0')}';
+
+  static String dateKeyFor(DateTime date) =>
+      '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
 
   /// Mengembalikan true apabila user masih dalam masa penalti cooldown keluar grup (UC-06 / UC-07).
   bool isOnCooldown({DateTime? now}) {
@@ -123,21 +203,48 @@ class UserAccountProgress {
     return elapsedDay > clampedStored ? elapsedDay : clampedStored;
   }
 
-  /// Menyelaraskan pergantian hari program (UC-08) & reset kuota restore bulanan (UC-12).
+  /// Menyelaraskan pergantian hari program (UC-08) untuk solo maupun grup,
+  /// reset streak bila bolong >= 1 hari penuh, & reset kuota restore bulanan (UC-12).
   UserAccountProgress syncForDate(DateTime now) {
     final currentMonth = monthKeyFor(now);
-    final effectiveDay = computeEffectiveActiveDay(now: now);
+    final todayKey = dateKeyFor(now);
+    final bool calendarDayChanged =
+        lastCompletedDate != null && lastCompletedDate != todayKey;
+    final int effectiveDay = hasGroup
+        ? computeEffectiveActiveDay(now: now)
+        : currentActiveDay.clamp(1, 30);
     final bool dayAdvanced = effectiveDay > currentActiveDay;
     final bool monthChanged =
         lastQuotaResetMonth != null && lastQuotaResetMonth != currentMonth;
 
-    if (!dayAdvanced && !monthChanged && lastQuotaResetMonth == currentMonth) {
+    bool missedPreviousDay = false;
+    if (lastCompletedDate != null) {
+      final parsedLast = DateTime.tryParse(lastCompletedDate!);
+      if (parsedLast != null) {
+        final lastDateOnly =
+            DateTime(parsedLast.year, parsedLast.month, parsedLast.day);
+        final todayDateOnly = DateTime(now.year, now.month, now.day);
+        if (todayDateOnly.difference(lastDateOnly).inDays >= 2 &&
+            (streakDays > 0 || personalStreakDays > 0)) {
+          missedPreviousDay = true;
+        }
+      }
+    }
+
+    if (!dayAdvanced &&
+        !calendarDayChanged &&
+        !missedPreviousDay &&
+        !monthChanged &&
+        lastQuotaResetMonth == currentMonth) {
       return this;
     }
 
     return copyWith(
       currentActiveDay: effectiveDay,
-      isUserCompleted: dayAdvanced ? false : isUserCompleted,
+      streakDays: missedPreviousDay ? 0 : streakDays,
+      personalStreakDays: missedPreviousDay ? 0 : personalStreakDays,
+      isUserCompleted:
+          (dayAdvanced || calendarDayChanged) ? false : isUserCompleted,
       restoresLeft: monthChanged ? (isPro ? 5 : 3) : restoresLeft,
       lastQuotaResetMonth: currentMonth,
     );
@@ -171,6 +278,10 @@ class UserAccountProgress {
     DateTime? groupCreatedAt,
     bool clearGroupCreatedAt = false,
     String? lastQuotaResetMonth,
+    String? lastCompletedDate,
+    bool clearLastCompletedDate = false,
+    int? personalStreakDays,
+    int? groupBestStreakDays,
   }) {
     return UserAccountProgress(
       accountKey: accountKey ?? this.accountKey,
@@ -191,6 +302,84 @@ class UserAccountProgress {
       groupCreatedAt:
           clearGroupCreatedAt ? null : (groupCreatedAt ?? this.groupCreatedAt),
       lastQuotaResetMonth: lastQuotaResetMonth ?? this.lastQuotaResetMonth,
+      lastCompletedDate: clearLastCompletedDate
+          ? null
+          : (lastCompletedDate ?? this.lastCompletedDate),
+      personalStreakDays: personalStreakDays ?? this.personalStreakDays,
+      groupBestStreakDays: groupBestStreakDays ?? this.groupBestStreakDays,
+    );
+  }
+
+  Map<String, dynamic> toMap({String? username, String? email}) => {
+        if (username != null) 'username': username,
+        if (email != null && email.isNotEmpty) 'email': email,
+        'accountKey': accountKey,
+        'currentActiveDay': currentActiveDay,
+        'streakDays': streakDays,
+        'personalStreakDays': personalStreakDays,
+        'groupBestStreakDays': groupBestStreakDays,
+        'isUserCompleted': isUserCompleted,
+        'hasGroup': hasGroup,
+        'groupName': groupName,
+        'isLeader': isLeader,
+        'inviteCode': inviteCode,
+        'memberCount': memberCount,
+        'maxMembers': maxMembers,
+        'isPro': isPro,
+        'restoresLeft': restoresLeft,
+        'cooldownUntil': cooldownUntil?.toIso8601String(),
+        'workoutDifficulty': workoutDifficulty,
+        'groupCreatedAt': groupCreatedAt?.toIso8601String(),
+        'lastQuotaResetMonth': lastQuotaResetMonth,
+        'lastCompletedDate': lastCompletedDate,
+        'workoutHistory': workoutHistory.map((e) => e.toJson()).toList(),
+      };
+
+  factory UserAccountProgress.fromMap(
+    String accountKey,
+    Map<String, dynamic> map,
+  ) {
+    final isPro = (map['isPro'] as bool?) ?? false;
+    final defaultRestores = isPro ? 5 : 3;
+    final defaultMaxMembers = isPro ? 10 : 4;
+    final rawHistory = map['workoutHistory'];
+    final history = rawHistory is List
+        ? rawHistory
+            .whereType<Map>()
+            .map((item) =>
+                WorkoutHistoryEntry.fromJson(Map<String, dynamic>.from(item)))
+            .toList()
+        : const <WorkoutHistoryEntry>[];
+
+    final cooldownRaw = map['cooldownUntil'] as String?;
+    final groupCreatedRaw = map['groupCreatedAt'] as String?;
+
+    return UserAccountProgress(
+      accountKey: accountKey,
+      currentActiveDay: (map['currentActiveDay'] as num?)?.toInt() ?? 1,
+      streakDays: (map['streakDays'] as num?)?.toInt() ?? 0,
+      isUserCompleted: (map['isUserCompleted'] as bool?) ?? false,
+      hasGroup: (map['hasGroup'] as bool?) ?? false,
+      groupName: (map['groupName'] as String?) ?? 'gerup ketat',
+      isLeader: (map['isLeader'] as bool?) ?? false,
+      inviteCode: (map['inviteCode'] as String?) ?? 'WOK-882',
+      memberCount: (map['memberCount'] as num?)?.toInt() ?? 3,
+      maxMembers: (map['maxMembers'] as num?)?.toInt() ?? defaultMaxMembers,
+      isPro: isPro,
+      restoresLeft: (map['restoresLeft'] as num?)?.toInt() ?? defaultRestores,
+      cooldownUntil:
+          cooldownRaw != null ? DateTime.tryParse(cooldownRaw) : null,
+      workoutHistory: history,
+      workoutDifficulty:
+          (map['workoutDifficulty'] as String?) ?? 'Intermediate',
+      groupCreatedAt:
+          groupCreatedRaw != null ? DateTime.tryParse(groupCreatedRaw) : null,
+      lastQuotaResetMonth: map['lastQuotaResetMonth'] as String?,
+      lastCompletedDate: map['lastCompletedDate'] as String?,
+      personalStreakDays:
+          (map['personalStreakDays'] as num?)?.toInt() ?? 0,
+      groupBestStreakDays:
+          (map['groupBestStreakDays'] as num?)?.toInt() ?? 0,
     );
   }
 }
@@ -281,6 +470,12 @@ class UserProgressService {
         groupCreatedAt: groupCreatedAt,
         lastQuotaResetMonth:
             prefs.getString('progress_${accountKey}_last_quota_reset_month'),
+        lastCompletedDate:
+            prefs.getString('progress_${accountKey}_last_completed_date'),
+        personalStreakDays:
+            prefs.getInt('progress_${accountKey}_personal_streak_days') ?? 0,
+        groupBestStreakDays:
+            prefs.getInt('progress_${accountKey}_group_best_streak_days') ?? 0,
       );
       _memoryCache[accountKey] = loaded;
       return loaded;
@@ -309,6 +504,8 @@ class UserProgressService {
     final key = progress.accountKey;
     await prefs.setInt('progress_${key}_current_day', progress.currentActiveDay);
     await prefs.setInt('progress_${key}_streak_days', progress.streakDays);
+    await prefs.setInt('progress_${key}_personal_streak_days', progress.personalStreakDays);
+    await prefs.setInt('progress_${key}_group_best_streak_days', progress.groupBestStreakDays);
     await prefs.setBool('progress_${key}_is_completed', progress.isUserCompleted);
     await prefs.setBool('progress_${key}_has_group', progress.hasGroup);
     await prefs.setString('progress_${key}_group_name', progress.groupName);
@@ -344,6 +541,15 @@ class UserProgressService {
         'progress_${key}_last_quota_reset_month',
         progress.lastQuotaResetMonth!,
       );
+    }
+
+    if (progress.lastCompletedDate != null) {
+      await prefs.setString(
+        'progress_${key}_last_completed_date',
+        progress.lastCompletedDate!,
+      );
+    } else {
+      await prefs.remove('progress_${key}_last_completed_date');
     }
 
     await prefs.setString(

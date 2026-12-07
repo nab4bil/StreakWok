@@ -6,6 +6,7 @@ import 'package:streakwok/features/group/presentation/group_history_screen.dart'
 import 'package:streakwok/features/group/presentation/group_screen.dart';
 import 'package:streakwok/features/history/presentation/history_screen.dart';
 import 'package:streakwok/features/navigation/main_navigation_screen.dart';
+import 'package:streakwok/features/profile/presentation/profile_screen.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -343,6 +344,179 @@ void main() {
         find.text('Anda belum bisa bergabung grup selama 7 hari'),
         findsNWidgets(2),
       );
+    });
+
+    testWidgets('Group, Reports, and Me tabs in MainNavigationScreen do not render header back buttons', (tester) async {
+      tester.view.physicalSize = const Size(800, 1200);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() => tester.view.resetPhysicalSize());
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: MainNavigationScreen(
+            userName: 'ihyal',
+            userEmail: 'ihyal@streakwok.id',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Switch to Group tab -> no header back button
+      await tester.tap(find.text('Group').last);
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byType(GroupScreen),
+          matching: find.byIcon(Icons.chevron_left_rounded),
+        ),
+        findsNothing,
+      );
+
+      // Switch to Reports tab -> only month-navigation chevron exists (no header back button)
+      await tester.tap(find.text('Reports').last);
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byType(HistoryScreen),
+          matching: find.byIcon(Icons.chevron_left_rounded),
+        ),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('history_prev_month_btn')), findsOneWidget);
+
+      // Switch to Me tab -> no back button
+      await tester.tap(find.text('Me').last);
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byType(ProfileScreen),
+          matching: find.byIcon(Icons.chevron_left_rounded),
+        ),
+        findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: find.byType(ProfileScreen),
+          matching: find.byIcon(Icons.arrow_back),
+        ),
+        findsNothing,
+      );
+    });
+
+    testWidgets('Completing active day in MainNavigationScreen immediately advances Plan card to next day without extra DONE tap', (tester) async {
+      tester.view.physicalSize = const Size(800, 1200);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() => tester.view.resetPhysicalSize());
+
+      const email = 'advance@streakwok.id';
+      final accountKey = UserProgressService.getAccountKey(email: email);
+      await UserProgressService.saveProgress(
+        UserAccountProgress(
+          accountKey: accountKey,
+          currentActiveDay: 4, // Rest day
+          streakDays: 3,
+          personalStreakDays: 3,
+          isUserCompleted: false,
+          hasGroup: false,
+        ),
+      );
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: MainNavigationScreen(
+            userName: 'ihyal',
+            userEmail: email,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Tap START on Day 4 and complete Rest Day
+      await tester.tap(find.text('START'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Mark Rest Completed'));
+      await tester.pumpAndSettle();
+
+      final saved = await UserProgressService.loadProgress(accountKey);
+      expect(saved.currentActiveDay, 5);
+      expect(saved.isUserCompleted, isTrue);
+      expect(saved.personalStreakDays, 4);
+      expect(saved.workoutHistory.length, 1);
+      expect(saved.workoutHistory.first.dayNumber, 4);
+
+      // Next active day (Day 5) immediately offers START instead of DONE
+      expect(find.text('START'), findsOneWidget);
+      expect(find.text('DONE'), findsNothing);
+    });
+
+    testWidgets('GroupHistoryScreen uses real groupLogs when enabled and GroupScreen displays real bestStreakDays', (tester) async {
+      tester.view.physicalSize = const Size(1080, 2400);
+      tester.view.devicePixelRatio = 2.625;
+      addTearDown(() => tester.view.resetPhysicalSize());
+
+      final logs = [
+        GroupActivityLogEntry(
+          dateKey: '2026-11-25',
+          dayNumber: 2,
+          category: 'Lower Body',
+          exerciseNames: const ['Squat', 'Lunges', 'Leg Raises'],
+          completedMemberNames: const ['ihyal'],
+          totalMembers: 2,
+          isRestored: false,
+          completedAt: DateTime(2026, 11, 25, 10, 0),
+        ),
+      ];
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: GroupHistoryScreen(
+            groupName: 'Tim Real',
+            isLeader: false,
+            userName: 'ihyal',
+            groupLogs: logs,
+            useRealGroupLogs: true,
+            historyEntries: [
+              WorkoutHistoryEntry(
+                dayNumber: 1,
+                category: 'Solo Only',
+                exerciseNames: const ['Push-up', 'Plank'],
+                completedAt: DateTime(2026, 11, 20, 8, 0),
+                durationSeconds: 120,
+              ),
+            ],
+            referenceDate: DateTime(2026, 11, 25),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.scrollUntilVisible(
+        find.text('Day 2 | Squat • Lunges • Leg Raises'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('Day 2 | Squat • Lunges • Leg Raises'), findsOneWidget);
+      expect(find.text('1/2 Active'), findsOneWidget);
+      expect(find.text('2/2 Active'), findsNothing);
+      expect(find.text('Day 1 | Push-up • Plank'), findsNothing);
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: Scaffold(
+            body: GroupScreen(
+              userName: 'ihyal',
+              hasGroup: true,
+              isLeader: false,
+              streakDays: 3,
+              bestStreakDays: 9,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Group Best: 9'), findsOneWidget);
+      expect(find.text('Group Best: 14'), findsNothing);
     });
   });
 }

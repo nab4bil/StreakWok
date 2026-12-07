@@ -1,7 +1,9 @@
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'core/constants/app_colors.dart';
+import 'core/services/firebase_sync_service.dart';
 import 'features/auth/presentation/login_screen.dart';
 import 'features/navigation/main_navigation_screen.dart';
 
@@ -12,12 +14,20 @@ void main() async {
     FlutterError.presentError(details);
   };
 
+  try {
+    await Firebase.initializeApp();
+  } catch (e) {
+    debugPrint('Firebase initialization skipped: $e');
+  }
+
   // Cek Session Persistence (Auto-Login): Apakah user sudah pernah login sebelumnya?
   final prefs = await SharedPreferences.getInstance();
   final bool isLoggedIn = prefs.getBool('is_logged_in') ?? false;
   final String savedName = prefs.getString('user_name') ?? 'Nabil';
-  final String savedEmail = prefs.getString('user_email') ?? '';
-  final String savedId = prefs.getString('user_id') ?? '';
+  final String savedEmail =
+      prefs.getString('user_email') ?? FirebaseSyncService.instance.currentUser?.email ?? '';
+  final String savedId =
+      prefs.getString('user_id') ?? FirebaseSyncService.instance.currentUid ?? '';
 
   runApp(StreakWokApp(
     isLoggedIn: isLoggedIn,

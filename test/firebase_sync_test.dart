@@ -1,0 +1,451 @@
+import 'dart:io';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:streakwok/core/services/firebase_sync_service.dart';
+import 'package:streakwok/core/services/user_progress_service.dart';
+import 'package:streakwok/features/dashboard/presentation/dashboard_screen.dart';
+import 'package:streakwok/features/group/presentation/group_screen.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+  });
+
+  group('Cloud Sync Serialization & Daily Reset', () {
+    test('UserAccountProgress.toMap and fromMap roundtrip preserves all fields', () {
+      final createdAt = DateTime(2026, 11, 20, 9, 0);
+      final cooldownEnd = DateTime(2026, 12, 3, 12, 0);
+      final historyEntry = WorkoutHistoryEntry(
+        dayNumber: 3,
+        category: 'Upper & Core',
+        exerciseNames: const ['Push-up', 'Plank'],
+        completedAt: DateTime(2026, 11, 25, 19, 30),
+        durationSeconds: 240,
+        totalReps: 32,
+      );
+
+      final original = UserAccountProgress(
+        accountKey: 'nabil_gmail_com',
+        currentActiveDay: 4,
+        streakDays: 3,
+        isUserCompleted: true,
+        hasGroup: true,
+        groupName: 'gerup ketat',
+        isLeader: true,
+        inviteCode: 'WOK-512',
+        memberCount: 2,
+        maxMembers: 10,
+        isPro: true,
+        restoresLeft: 4,
+        cooldownUntil: cooldownEnd,
+        workoutHistory: [historyEntry],
+        workoutDifficulty: 'Advanced',
+        groupCreatedAt: createdAt,
+        lastQuotaResetMonth: '2026-11',
+        lastCompletedDate: '2026-11-25',
+      );
+
+      final map = original.toMap(username: 'nabil', email: 'nabil@gmail.com');
+      expect(map['username'], 'nabil');
+      expect(map['email'], 'nabil@gmail.com');
+
+      final decoded = UserAccountProgress.fromMap('nabil_gmail_com', map);
+      expect(decoded.currentActiveDay, 4);
+      expect(decoded.streakDays, 3);
+      expect(decoded.isUserCompleted, isTrue);
+      expect(decoded.hasGroup, isTrue);
+      expect(decoded.groupName, 'gerup ketat');
+      expect(decoded.isLeader, isTrue);
+      expect(decoded.inviteCode, 'WOK-512');
+      expect(decoded.memberCount, 2);
+      expect(decoded.maxMembers, 10);
+      expect(decoded.isPro, isTrue);
+      expect(decoded.restoresLeft, 4);
+      expect(decoded.cooldownUntil, cooldownEnd);
+      expect(decoded.workoutDifficulty, 'Advanced');
+      expect(decoded.groupCreatedAt, createdAt);
+      expect(decoded.lastQuotaResetMonth, '2026-11');
+      expect(decoded.lastCompletedDate, '2026-11-25');
+      expect(decoded.workoutHistory.length, 1);
+      expect(decoded.workoutHistory.first.totalReps, 32);
+    });
+
+    test('syncForDate resets solo user daily completion when calendar date changes', () {
+      const yesterdayCompleted = UserAccountProgress(
+        accountKey: 'solo_user',
+        currentActiveDay: 3,
+        streakDays: 2,
+        personalStreakDays: 2,
+        isUserCompleted: true,
+        hasGroup: false,
+        lastQuotaResetMonth: '2026-11',
+        lastCompletedDate: '2026-11-25',
+      );
+
+      final today = yesterdayCompleted.syncForDate(DateTime(2026, 11, 26, 7, 30));
+      expect(today.isUserCompleted, isFalse);
+      expect(today.currentActiveDay, 3);
+      expect(today.streakDays, 2);
+      expect(today.personalStreakDays, 2);
+      expect(today.lastCompletedDate, '2026-11-25');
+
+      final incompleteDay = today.syncForDate(DateTime(2026, 11, 27, 7, 30));
+      expect(incompleteDay.currentActiveDay, 3);
+    });
+
+    test('syncForDate resets streakDays to 0 when at least one full day is missed', () {
+      const missed = UserAccountProgress(
+        accountKey: 'missed_user',
+        currentActiveDay: 3,
+        streakDays: 5,
+        personalStreakDays: 5,
+        isUserCompleted: true,
+        hasGroup: false,
+        lastQuotaResetMonth: '2026-11',
+        lastCompletedDate: '2026-11-24',
+      );
+
+      final twoDaysLater = missed.syncForDate(DateTime(2026, 11, 26, 8, 0));
+      expect(twoDaysLater.streakDays, 0);
+      expect(twoDaysLater.personalStreakDays, 0);
+      expect(twoDaysLater.currentActiveDay, 3);
+      expect(twoDaysLater.isUserCompleted, isFalse);
+    });
+
+    test('personalStreakDays stays independent when new group streak starts at 0', () {
+      const solo = UserAccountProgress(
+        accountKey: 'solo_runner',
+        currentActiveDay: 4,
+        streakDays: 4,
+        personalStreakDays: 4,
+        isUserCompleted: true,
+        hasGroup: false,
+        workoutDifficulty: 'Beginner',
+      );
+
+      final withNewGroup = solo.copyWith(
+        hasGroup: true,
+        groupName: 'Fresh Squad',
+        isLeader: true,
+        streakDays: 0,
+        personalStreakDays: solo.personalStreakDays,
+        isUserCompleted: false,
+        workoutDifficulty: 'Intermediate',
+      );
+
+      final decoded = UserAccountProgress.fromMap(
+        'solo_runner',
+        withNewGroup.toMap(),
+      );
+      expect(decoded.hasGroup, isTrue);
+      expect(decoded.streakDays, 0);
+      expect(decoded.personalStreakDays, 4);
+      expect(decoded.workoutDifficulty, 'Intermediate');
+
+      final newCloudGroup = CloudGroupSnapshot.fromMap('WOK-001', {
+        'inviteCode': 'WOK-001',
+        'groupName': 'Fresh Squad',
+        'leaderUid': 'u1',
+        'workoutDifficulty': 'Intermediate',
+        'maxMembers': 4,
+        'streakDays': 0,
+        'members': {
+          'u1': {
+            'name': 'solo_runner',
+            'initials': 'SR',
+            'isLeader': true,
+            'lastCompletedDate': null,
+            'completedDay': 1,
+          },
+        },
+      });
+      expect(newCloudGroup.streakDays, 0);
+      expect(newCloudGroup.effectiveStreakForDate(DateTime(2026, 11, 26)), 0);
+    });
+
+    test('CloudGroupSnapshot.effectiveStreakForDate preserves yesterday increment and resets after full missed day', () {
+      final alive = CloudGroupSnapshot.fromMap('WOK-512', {
+        'inviteCode': 'WOK-512',
+        'groupName': 'Team Pagi',
+        'leaderUid': 'u_leader',
+        'workoutDifficulty': 'Intermediate',
+        'maxMembers': 4,
+        'streakDays': 4,
+        'lastStreakIncrementDate': '2026-11-25',
+        'members': const {},
+      });
+      expect(alive.effectiveStreakForDate(DateTime(2026, 11, 26, 9, 0)), 4);
+      expect(alive.effectiveStreakForDate(DateTime(2026, 11, 27, 9, 0)), 0);
+    });
+
+    test('CloudGroupSnapshot.fromMap sorts leader first and tracks daily status', () {
+      final group = CloudGroupSnapshot.fromMap('WOK-512', {
+        'inviteCode': 'WOK-512',
+        'groupName': 'Team Pagi',
+        'leaderUid': 'u_leader',
+        'workoutDifficulty': 'Beginner',
+        'maxMembers': 4,
+        'createdAt': DateTime(2026, 11, 24).toIso8601String(),
+        'streakDays': 5,
+        'bestStreakDays': 9,
+        'lastRestoredDate': '2026-11-26',
+        'dailyLogs': {
+          '2026-11-26': {
+            'dateKey': '2026-11-26',
+            'dayNumber': 2,
+            'category': 'Lower Body',
+            'exerciseNames': ['Squat', 'Lunges', 'Leg Raises'],
+            'isRestDay': false,
+            'completedMemberNames': ['nabil'],
+            'totalMembers': 2,
+            'isRestored': true,
+            'completedAt': DateTime(2026, 11, 26, 18, 0).toIso8601String(),
+          },
+        },
+        'members': {
+          'u_member': {
+            'name': 'budi santoso',
+            'initials': 'BS',
+            'isLeader': false,
+            'lastCompletedDate': '2026-11-25',
+            'completedDay': 2,
+          },
+          'u_leader': {
+            'name': 'nabil',
+            'initials': 'NA',
+            'isLeader': true,
+            'lastCompletedDate': '2026-11-26',
+            'completedDay': 2,
+          },
+        },
+        'kickedUids': ['u_kicked'],
+      });
+
+      expect(group.groupName, 'Team Pagi');
+      expect(group.workoutDifficulty, 'Beginner');
+      expect(group.streakDays, 5);
+      expect(group.bestStreakDays, 9);
+      expect(group.activityLogs.length, 1);
+      expect(group.activityLogs.first.completedMemberNames, ['nabil']);
+      expect(group.activityLogs.first.totalMembers, 2);
+      expect(group.isRestoredOn('2026-11-26'), isTrue);
+      expect(group.members.length, 2);
+      expect(group.members.first.uid, 'u_leader');
+      expect(group.members.first.isDoneOn('2026-11-26'), isTrue);
+      expect(group.members.last.isDoneOn('2026-11-26'), isFalse);
+      expect(group.containsMember('u_kicked'), isFalse);
+      expect(group.kickedUids, contains('u_kicked'));
+    });
+
+    test('FirebaseSyncService safely falls back when Firebase is not initialized', () async {
+      final sync = FirebaseSyncService.instance;
+      expect(sync.isAvailable, isFalse);
+      expect(sync.currentUid, isNull);
+      expect(FirebaseSyncService.initialsFor('Tono Hardija'), 'TH');
+      expect(FirebaseSyncService.initialsFor('nabil'), 'NA');
+
+      final profile = await sync.fetchUserProfile(
+        uid: 'u1',
+        fallbackAccountKey: 'u1',
+      );
+      expect(profile.exists, isFalse);
+
+      final createRes = await sync.createGroup(
+        uid: 'u1',
+        userName: 'nabil',
+        groupName: 'Test',
+        difficulty: 'Intermediate',
+        capacity: 4,
+        isUserCompleted: false,
+        streakDays: 0,
+      );
+      expect(createRes.success, isFalse);
+      expect(createRes.fallbackAllowed, isTrue);
+    });
+
+    testWidgets('DashboardScreen renders real cloud groupMembers instead of dummy names', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: DashboardScreen(
+            userName: 'ihyal',
+            hasGroup: true,
+            groupName: 'Grup Asli',
+            isLeader: true,
+            isUserCompleted: true,
+            streakDays: 3,
+            groupMembers: [
+              GroupMemberItem(
+                id: 'u1',
+                initials: 'IH',
+                name: 'ihyal',
+                role: 'Leader',
+                isLeader: true,
+                isDone: true,
+                isCurrentUser: true,
+              ),
+              GroupMemberItem(
+                id: 'u2',
+                initials: 'BS',
+                name: 'budi',
+                role: 'Member',
+                isLeader: false,
+                isDone: false,
+              ),
+            ],
+            isGroupStreakLit: false,
+            onToggleWorkout: () {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('ihyal (Leader)'), findsOneWidget);
+      expect(find.text('budi'), findsOneWidget);
+      expect(find.text('waiting for members...'), findsNothing);
+      expect(find.text('tono hardija'), findsNothing);
+    });
+
+    test('UC-01 friendlyLoginError returns SDD offline message on network failures', () {
+      const expected = 'Sistem gagal terhubung, periksa jaringan Anda';
+
+      expect(
+        FirebaseSyncService.friendlyLoginError(const SocketException('No route to host')),
+        expected,
+      );
+      expect(
+        FirebaseSyncService.friendlyLoginError(
+          PlatformException(
+            code: 'network_error',
+            message: 'com.google.android.gms.common.api.ApiException: 7:',
+          ),
+        ),
+        expected,
+      );
+      expect(
+        FirebaseSyncService.friendlyLoginError(
+          FirebaseAuthException(code: 'network-request-failed'),
+        ),
+        expected,
+      );
+    });
+
+    testWidgets('DashboardScreen shows solo difficulty gear when not in group and hides it when in group', (tester) async {
+      String? chosenDifficulty;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: DashboardScreen(
+            userName: 'ihyal',
+            hasGroup: false,
+            isUserCompleted: false,
+            streakDays: 2,
+            workoutDifficulty: 'Intermediate',
+            onToggleWorkout: () {},
+            onSoloDifficultyChanged: (val) => chosenDifficulty = val,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final gearBtn = find.byKey(const Key('solo_difficulty_settings_btn'));
+      expect(gearBtn, findsOneWidget);
+      expect(find.byIcon(Icons.settings_outlined), findsOneWidget);
+
+      await tester.tap(gearBtn);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Workout Difficulty'), findsOneWidget);
+      expect(find.text('Beginner'), findsOneWidget);
+      expect(find.text('Intermediate'), findsOneWidget);
+      expect(find.text('Advanced'), findsOneWidget);
+
+      await tester.tap(find.text('Advanced'));
+      await tester.pumpAndSettle();
+      expect(chosenDifficulty, 'Advanced');
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: DashboardScreen(
+            userName: 'ihyal',
+            hasGroup: true,
+            groupName: 'Grup Asli',
+            isLeader: true,
+            isUserCompleted: false,
+            streakDays: 3,
+            workoutDifficulty: 'Intermediate',
+            onToggleWorkout: () {},
+            onSoloDifficultyChanged: (val) => chosenDifficulty = val,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('solo_difficulty_settings_btn')), findsNothing);
+    });
+
+    testWidgets('DashboardScreen shows START when advanced to next day even after today streak is completed, and DONE on completed Day 30', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: DashboardScreen(
+            userName: 'ihyal',
+            hasGroup: false,
+            currentActiveDay: 2,
+            isUserCompleted: true,
+            isCurrentDayCompleted: false,
+            streakDays: 1,
+            onToggleWorkout: () {},
+            onRecordWorkoutSession: (_, __, ___) {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('START'), findsOneWidget);
+      expect(find.text('DONE'), findsNothing);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: DashboardScreen(
+            userName: 'ihyal',
+            hasGroup: false,
+            currentActiveDay: 30,
+            isUserCompleted: true,
+            isCurrentDayCompleted: true,
+            streakDays: 30,
+            onToggleWorkout: () {},
+            onRecordWorkoutSession: (_, __, ___) {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('DONE'), findsOneWidget);
+      expect(find.text('START'), findsNothing);
+    });
+
+    testWidgets('DashboardScreen does not show dummy member names when offline without cloudMembers', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: DashboardScreen(
+            userName: 'ihyal',
+            hasGroup: true,
+            isLeader: false,
+            isUserCompleted: false,
+            streakDays: 2,
+            onToggleWorkout: () {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('ihyal'), findsOneWidget);
+      expect(find.text('tono hardija'), findsNothing);
+      expect(find.text('mahmud buah'), findsNothing);
+    });
+  });
+}

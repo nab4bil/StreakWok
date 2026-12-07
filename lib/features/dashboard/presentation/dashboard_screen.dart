@@ -3,17 +3,21 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import '../domain/workout_plan_model.dart';
+import '../../group/presentation/group_screen.dart' show GroupMemberItem;
 import '../../workout_session/presentation/workout_session_screen.dart';
 
 class DashboardScreen extends StatefulWidget {
   final String userName;
   final bool isUserCompleted;
+  final bool? isCurrentDayCompleted;
   final bool hasGroup;
   final String groupName;
   final bool isLeader;
   final int currentActiveDay;
   final int streakDays;
   final String workoutDifficulty;
+  final List<GroupMemberItem>? groupMembers;
+  final bool? isGroupStreakLit;
   final VoidCallback onToggleWorkout;
   final VoidCallback? onViewGroup;
   final VoidCallback? onJoinGroupTap;
@@ -23,17 +27,21 @@ class DashboardScreen extends StatefulWidget {
   final VoidCallback? onWorkoutCompletedSession;
   final void Function(WorkoutDayPlan plan, int durationSeconds, int totalReps)?
       onRecordWorkoutSession;
+  final ValueChanged<String>? onSoloDifficultyChanged;
 
   const DashboardScreen({
     super.key,
     required this.userName,
     required this.isUserCompleted,
+    this.isCurrentDayCompleted,
     this.hasGroup = false,
     this.groupName = 'gerup ketat',
     this.isLeader = false,
     this.currentActiveDay = 1,
     this.streakDays = 0,
     this.workoutDifficulty = 'Intermediate',
+    this.groupMembers,
+    this.isGroupStreakLit,
     required this.onToggleWorkout,
     this.onViewGroup,
     this.onJoinGroupTap,
@@ -42,6 +50,7 @@ class DashboardScreen extends StatefulWidget {
     this.onAdvanceDay,
     this.onWorkoutCompletedSession,
     this.onRecordWorkoutSession,
+    this.onSoloDifficultyChanged,
   });
 
   @override
@@ -54,6 +63,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
   int? _pausedDayNumber;
   int? _pausedExerciseIndex;
   int? _pausedSetIndex;
+  int _pausedElapsedSeconds = 0;
+  int _pausedTotalReps = 0;
 
   static const double _cardHeight = 99.0;
   static const double _cardSpacing = 14.0;
@@ -73,6 +84,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   double get _initialOffset =>
       _itemTops[(widget.currentActiveDay - 1).clamp(0, 29)];
+
+  bool get _isActiveDayDone =>
+      widget.isCurrentDayCompleted ??
+      (widget.onRecordWorkoutSession == null && widget.isUserCompleted);
 
   static double get _totalTimelineHeight =>
       _itemTops.last + _cardHeight + 40.0;
@@ -126,7 +141,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         ? WorkoutPlanRepository.plan30Days[activeIndex]
         : null;
 
-    if (widget.isUserCompleted && widget.onAdvanceDay != null) {
+    if (_isActiveDayDone && widget.onAdvanceDay != null) {
       _showWorkoutOptionsDialog();
     } else if (plan != null && plan.isRestDay) {
       _showRestDayDialog(plan);
@@ -134,10 +149,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
       final isPaused = _pausedDayNumber == plan.dayNumber;
       final initialIndex = isPaused ? (_pausedExerciseIndex ?? 0) : 0;
       final initialSet = isPaused ? (_pausedSetIndex ?? 1) : 1;
+      final initialElapsed = isPaused ? _pausedElapsedSeconds : 0;
+      final initialReps = isPaused ? _pausedTotalReps : 0;
       _startInteractiveWorkoutSession(
         plan,
         initialExerciseIndex: initialIndex,
         initialSetIndex: initialSet,
+        initialElapsedSeconds: initialElapsed,
+        initialTotalReps: initialReps,
       );
     } else {
       widget.onToggleWorkout();
@@ -148,6 +167,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
     WorkoutDayPlan plan, {
     int initialExerciseIndex = 0,
     int initialSetIndex = 1,
+    int initialElapsedSeconds = 0,
+    int initialTotalReps = 0,
   }) async {
     final result = await Navigator.push<WorkoutSessionResult>(
       context,
@@ -157,7 +178,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
           userName: widget.userName,
           initialExerciseIndex: initialExerciseIndex,
           initialSetIndex: initialSetIndex,
-          difficulty: widget.hasGroup ? widget.workoutDifficulty : 'Intermediate',
+          initialElapsedSeconds: initialElapsedSeconds,
+          initialTotalReps: initialTotalReps,
+          difficulty: widget.workoutDifficulty,
         ),
       ),
     );
@@ -169,6 +192,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
         _pausedDayNumber = null;
         _pausedExerciseIndex = null;
         _pausedSetIndex = null;
+        _pausedElapsedSeconds = 0;
+        _pausedTotalReps = 0;
       });
       if (widget.onRecordWorkoutSession != null) {
         widget.onRecordWorkoutSession!(
@@ -185,6 +210,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
         _pausedDayNumber = result.dayNumber;
         _pausedExerciseIndex = result.exerciseIndex;
         _pausedSetIndex = result.setIndex;
+        _pausedElapsedSeconds = result.durationSeconds;
+        _pausedTotalReps = result.totalReps;
       });
     } else if (result.action == WorkoutSessionExitAction.quit) {
       setState(() {
@@ -192,9 +219,140 @@ class _DashboardScreenState extends State<DashboardScreen> {
           _pausedDayNumber = null;
           _pausedExerciseIndex = null;
           _pausedSetIndex = null;
+          _pausedElapsedSeconds = 0;
+          _pausedTotalReps = 0;
         }
       });
     }
+  }
+
+  void _showSoloDifficultySheet() {
+    final activeSpec = WorkoutDifficultySpec.fromLabel(widget.workoutDifficulty);
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) {
+        return Container(
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+          decoration: const BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+          ),
+          child: SafeArea(
+            top: false,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                Center(
+                  child: Container(
+                    width: 40,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFE0E5E2),
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                const Text(
+                  'Workout Difficulty',
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFF1A1D1E),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                const Text(
+                  'Choose the intensity for your solo workouts.',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: Color(0xFF6E7880),
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                ...WorkoutDifficultySpec.all.map((spec) {
+                  final isSelected = spec.label == activeSpec.label;
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Material(
+                      color: Colors.transparent,
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(14),
+                        onTap: () {
+                          widget.onSoloDifficultyChanged?.call(spec.label);
+                          Navigator.pop(sheetContext);
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 12,
+                          ),
+                          decoration: BoxDecoration(
+                            color: isSelected
+                                ? const Color(0xFFE6FAF4)
+                                : const Color(0xFFF6F8F7),
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: isSelected
+                                  ? const Color(0xFF00D09E)
+                                  : const Color(0xFFE6ECE8),
+                              width: isSelected ? 1.5 : 1,
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      spec.label,
+                                      style: const TextStyle(
+                                        fontSize: 14.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: Color(0xFF1A1D1E),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      spec.summaryLabel,
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        color: Color(0xFF6E7880),
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Icon(
+                                isSelected
+                                    ? Icons.check_circle_rounded
+                                    : Icons.radio_button_unchecked_rounded,
+                                color: isSelected
+                                    ? const Color(0xFF00D09E)
+                                    : const Color(0xFFB6C2BC),
+                                size: 22,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                }),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
   }
 
   void _showRestDayDialog(WorkoutDayPlan plan) {
@@ -258,13 +416,19 @@ class _DashboardScreenState extends State<DashboardScreen> {
           style: const TextStyle(fontSize: 14, color: Color(0xFF4B5563)),
         ),
         actions: [
-          TextButton(
-            onPressed: () {
-              Navigator.pop(context);
-              widget.onToggleWorkout(); // toggle back to Undone
-            },
-            child: const Text('Mark as Undone', style: TextStyle(color: Color(0xFF6B7280))),
-          ),
+          if (widget.onRecordWorkoutSession == null)
+            TextButton(
+              onPressed: () {
+                Navigator.pop(context);
+                widget.onToggleWorkout(); // toggle back to Undone
+              },
+              child: const Text('Mark as Undone', style: TextStyle(color: Color(0xFF6B7280))),
+            )
+          else
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Close', style: TextStyle(color: Color(0xFF6B7280))),
+            ),
           if (widget.currentActiveDay < 30)
             ElevatedButton(
               onPressed: () {
@@ -377,6 +541,28 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           ),
                         ),
                       ),
+                    if (!widget.hasGroup) ...[
+                      if (kDebugMode) const SizedBox(width: 8),
+                      Tooltip(
+                        message: 'Workout Difficulty (${widget.workoutDifficulty})',
+                        child: Material(
+                          color: Colors.transparent,
+                          child: InkWell(
+                            key: const Key('solo_difficulty_settings_btn'),
+                            customBorder: const CircleBorder(),
+                            onTap: _showSoloDifficultySheet,
+                            child: const Padding(
+                              padding: EdgeInsets.all(6),
+                              child: Icon(
+                                Icons.settings_outlined,
+                                size: 24,
+                                color: Color(0xFF1A1D1E),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -458,6 +644,50 @@ class _DashboardScreenState extends State<DashboardScreen> {
   // CARD 1B: IN-GROUP CARD (Identik dengan group-info-card)
   Widget _buildInGroupCard(int streakDays) {
     final isDone = widget.isUserCompleted;
+    final cloudMembers = widget.groupMembers;
+    final isFlameLit = widget.isGroupStreakLit ?? isDone;
+
+    final List<Widget> memberRows;
+    if (cloudMembers != null && cloudMembers.isNotEmpty) {
+      final shown = cloudMembers.take(3).toList();
+      final overflowCount = cloudMembers.length - shown.length;
+      memberRows = [
+        for (int i = 0; i < shown.length; i++) ...[
+          if (i > 0) const SizedBox(height: 7),
+          _buildMemberText(
+            shown[i].isLeader
+                ? '${shown[i].name.toLowerCase()} (Leader)'
+                : shown[i].name.toLowerCase(),
+            isDone: shown[i].isDone,
+          ),
+        ],
+        if (overflowCount > 0) ...[
+          const SizedBox(height: 5),
+          Text(
+            '+$overflowCount more',
+            style: const TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: Color(0xFF8C949D),
+            ),
+          ),
+        ],
+      ];
+    } else {
+      memberRows = [
+        _buildMemberText(
+          widget.isLeader
+              ? '${widget.userName.toLowerCase()} (Leader)'
+              : widget.userName.toLowerCase(),
+          isDone: isDone,
+        ),
+        const SizedBox(height: 7),
+        _buildMemberText(
+          widget.isLeader ? 'waiting for members...' : 'syncing members...',
+          isDone: false,
+        ),
+      ];
+    }
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
@@ -517,19 +747,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
-                  children: widget.isLeader
-                      ? [
-                          _buildMemberText('${widget.userName.toLowerCase()} (Leader)', isDone: isDone),
-                          const SizedBox(height: 7),
-                          _buildMemberText('waiting for members...', isDone: false),
-                        ]
-                      : [
-                          _buildMemberText('tono hardija', isDone: true),
-                          const SizedBox(height: 7),
-                          _buildMemberText(widget.userName.toLowerCase(), isDone: isDone),
-                          const SizedBox(height: 7),
-                          _buildMemberText('mahmud buah', isDone: true),
-                        ],
+                  children: memberRows,
                 ),
               ),
 
@@ -551,7 +769,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       width: 46,
                       height: 46,
                       child: CustomPaint(
-                        painter: _TikTokFlamePainter(isLit: isDone),
+                        painter: _TikTokFlamePainter(isLit: isFlameLit),
                       ),
                     ),
                     const SizedBox(height: 2),
@@ -560,7 +778,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       style: TextStyle(
                         fontSize: 24,
                         fontWeight: FontWeight.w900,
-                        color: isDone ? const Color(0xFFFF5722) : const Color(0xFF9CA3AF),
+                        color: isFlameLit ? const Color(0xFFFF5722) : const Color(0xFF9CA3AF),
                         letterSpacing: -0.5,
                         height: 1.0,
                       ),
@@ -752,7 +970,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
     Widget node;
     if (plan.dayNumber == activeDay) {
-      node = widget.isUserCompleted ? _buildCompletedNode() : _buildActiveNode();
+      node = _isActiveDayDone ? _buildCompletedNode() : _buildActiveNode();
     } else if (plan.isRestDay) {
       node = plan.dayNumber < activeDay ? _buildPastRestNode() : _buildDefaultNode();
     } else if (plan.dayNumber < activeDay) {
@@ -951,8 +1169,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
   // Desain Solid Emerald Green (#00D09E) tegas sesuai palet utama dokumen
   // Ukuran identik dengan kartu lainnya (tinggi seimbang), tombol START/DONE di sisi kanan
   Widget _buildActiveDayCard(WorkoutDayPlan plan) {
-    final isDone = widget.isUserCompleted;
-    final isPaused = !isDone && _pausedDayNumber == plan.dayNumber;
+    final bool isDone = _isActiveDayDone;
+    final bool isPaused = !isDone && _pausedDayNumber == plan.dayNumber;
 
     return Container(
       padding: const EdgeInsets.all(18),

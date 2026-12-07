@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../../../core/services/firebase_sync_service.dart';
 import '../../auth/presentation/login_screen.dart';
 import 'upgrade_pro_sheet.dart';
 
@@ -52,7 +53,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   void _handleLogout(BuildContext context) {
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (dialogContext) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
         title: const Text(
           'Confirm Logout',
@@ -64,26 +65,33 @@ class _ProfileScreenState extends State<ProfileScreen> {
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context),
+            onPressed: () => Navigator.pop(dialogContext),
             child: const Text('Cancel', style: TextStyle(color: Colors.grey, fontWeight: FontWeight.w600)),
           ),
           ElevatedButton(
             onPressed: () async {
-              Navigator.pop(context); // close dialog
+              Navigator.pop(dialogContext);
 
-              // 1. Reset Google Play Services cache so the account picker always opens on next sign-in
-              try {
-                await GoogleSignIn().signOut();
-              } catch (_) {}
-
-              // 2. Clear login session state
+              // 1. Clear login session state immediately (keep per-account progress_* intact)
               final prefs = await SharedPreferences.getInstance();
               await prefs.setBool('is_logged_in', false);
               await prefs.setBool('has_group', false);
+              await prefs.remove('firebase_uid');
+              await prefs.remove('user_name');
+              await prefs.remove('user_email');
+              await prefs.remove('user_id');
 
-              if (!context.mounted) return;
+              // 2. Reset Google Play Services & Firebase Auth cache so the account picker opens next sign-in
+              try {
+                await GoogleSignIn()
+                    .signOut()
+                    .timeout(const Duration(seconds: 2));
+              } catch (_) {}
+              await FirebaseSyncService.instance.signOut();
+
+              if (!mounted) return;
               Navigator.pushAndRemoveUntil(
-                context,
+                this.context,
                 MaterialPageRoute(builder: (context) => const LoginScreen()),
                 (route) => false,
               );
@@ -207,17 +215,17 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         borderRadius: BorderRadius.circular(12),
                         border: Border.all(color: const Color(0xFFE6ECE8)),
                       ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
+                      child: Wrap(
+                        alignment: WrapAlignment.center,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 8,
+                        runSpacing: 4,
                         children: [
                           Text(
                             '${widget.restoresLeft} / 5 Restores',
                             style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF1A1D1E)),
                           ),
-                          const Padding(
-                            padding: EdgeInsets.symmetric(horizontal: 8),
-                            child: Text('•', style: TextStyle(color: Color(0xFF9CA3AF))),
-                          ),
+                          const Text('•', style: TextStyle(color: Color(0xFF9CA3AF))),
                           const Text(
                             '10 Members Capacity',
                             style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF00A87A)),
@@ -243,12 +251,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
                           children: const [
                             Icon(Icons.workspace_premium_rounded, size: 15, color: Color(0xFF00A87A)),
                             SizedBox(width: 6),
-                            Text(
-                              'Upgrade to Pro • Rp 29.000',
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w800,
-                                color: Color(0xFF00A87A),
+                            Flexible(
+                              child: Text(
+                                'Upgrade to Pro • Rp 29.000',
+                                overflow: TextOverflow.ellipsis,
+                                maxLines: 1,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w800,
+                                  color: Color(0xFF00A87A),
+                                ),
                               ),
                             ),
                             SizedBox(width: 4),
@@ -415,26 +427,39 @@ class _ProfileScreenState extends State<ProfileScreen> {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Row(
-            children: [
-              Icon(icon, size: 18, color: const Color(0xFF6B7280)),
-              const SizedBox(width: 12),
-              Text(
-                label,
-                style: const TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: Color(0xFF4B5563),
+          Flexible(
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: 18, color: const Color(0xFF6B7280)),
+                const SizedBox(width: 12),
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF4B5563),
+                    ),
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
-          Text(
-            value,
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w700,
-              color: valueColor,
+          const SizedBox(width: 12),
+          Flexible(
+            child: Text(
+              value,
+              textAlign: TextAlign.end,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                color: valueColor,
+              ),
             ),
           ),
         ],

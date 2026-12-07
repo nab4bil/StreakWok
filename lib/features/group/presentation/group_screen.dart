@@ -23,6 +23,11 @@ class GroupScreen extends StatefulWidget {
   final Function(String name, String difficulty, int capacity)? onCreateGroup;
   final VoidCallback? onLeaveGroup;
   final Function(String memberName, int remainingCount)? onKickMember;
+  final ValueChanged<GroupMemberItem>? onKickMemberItem;
+  final List<GroupMemberItem>? cloudMembers;
+  final bool? cloudIsStreakRestoredToday;
+  final VoidCallback? onStreakRestoredToday;
+  final Future<String?> Function(String code)? onJoinGroupAsync;
 
   final int currentActiveDay;
   final int streakDays;
@@ -34,6 +39,8 @@ class GroupScreen extends StatefulWidget {
   final DateTime? groupCreatedAt;
   final String workoutDifficulty;
   final List<WorkoutHistoryEntry> workoutHistory;
+  final List<GroupActivityLogEntry>? groupActivityLogs;
+  final int? bestStreakDays;
   final VoidCallback? onUpgradePro;
   final Future<bool> Function(String planLabel)? onProcessUpgradePayment;
   final ValueChanged<int>? onRestoreQuotaChanged;
@@ -59,6 +66,8 @@ class GroupScreen extends StatefulWidget {
     this.groupCreatedAt,
     this.workoutDifficulty = 'Intermediate',
     this.workoutHistory = const [],
+    this.groupActivityLogs,
+    this.bestStreakDays,
     this.onUpgradePro,
     this.onProcessUpgradePayment,
     this.onRestoreQuotaChanged,
@@ -69,6 +78,11 @@ class GroupScreen extends StatefulWidget {
     this.onCreateGroup,
     this.onLeaveGroup,
     this.onKickMember,
+    this.onKickMemberItem,
+    this.cloudMembers,
+    this.cloudIsStreakRestoredToday,
+    this.onStreakRestoredToday,
+    this.onJoinGroupAsync,
   });
 
   @override
@@ -125,6 +139,9 @@ class _GroupScreenState extends State<GroupScreen>
     _isPro = widget.isPro;
     _currentDifficulty = widget.workoutDifficulty;
     _restoresLeft = widget.initialRestoresLeft ?? (_isPro ? 5 : 3);
+    if (widget.cloudIsStreakRestoredToday != null) {
+      _isStreakRestored = widget.cloudIsStreakRestoredToday!;
+    }
     _initMembers();
 
     _jiggleController = AnimationController(
@@ -160,9 +177,20 @@ class _GroupScreenState extends State<GroupScreen>
     super.didUpdateWidget(oldWidget);
     if (oldWidget.isLeader != widget.isLeader ||
         oldWidget.isUserCompleted != widget.isUserCompleted ||
-        oldWidget.userName != widget.userName) {
+        oldWidget.userName != widget.userName ||
+        !listEquals(oldWidget.cloudMembers, widget.cloudMembers)) {
       _isLeaderMode = widget.isLeader;
       _initMembers();
+    }
+    if (oldWidget.hasGroup != widget.hasGroup && !widget.hasGroup) {
+      _isStreakRestored = false;
+    }
+    if (oldWidget.cloudIsStreakRestoredToday !=
+            widget.cloudIsStreakRestoredToday &&
+        widget.cloudIsStreakRestoredToday != null) {
+      setState(() {
+        _isStreakRestored = widget.cloudIsStreakRestoredToday!;
+      });
     }
     if (oldWidget.isPro != widget.isPro) {
       setState(() {
@@ -338,6 +366,10 @@ class _GroupScreenState extends State<GroupScreen>
   }
 
   void _initMembers() {
+    if (widget.cloudMembers != null) {
+      _members = List<GroupMemberItem>.from(widget.cloudMembers!);
+      return;
+    }
     final currentName = widget.userName.trim().toLowerCase();
     if (_isLeaderMode) {
       _members = [
@@ -464,6 +496,9 @@ class _GroupScreenState extends State<GroupScreen>
       ),
     );
 
+    if (widget.onKickMemberItem != null) {
+      widget.onKickMemberItem!(member);
+    }
     if (widget.onKickMember != null) {
       widget.onKickMember!(member.name, _members.length);
     }
@@ -653,6 +688,16 @@ class _GroupScreenState extends State<GroupScreen>
   }
 
   void _navigateToGroupHistory() {
+    final created = widget.groupCreatedAt;
+    final DateTime? cutoff = created != null
+        ? DateTime(created.year, created.month, created.day)
+        : null;
+    final scopedHistory = cutoff != null
+        ? widget.workoutHistory
+            .where((entry) => !entry.completedAt.isBefore(cutoff))
+            .toList()
+        : widget.workoutHistory;
+
     Navigator.push(
       context,
       MaterialPageRoute(
@@ -661,7 +706,9 @@ class _GroupScreenState extends State<GroupScreen>
           isLeader: widget.isLeader,
           userName: widget.userName,
           isUserCompleted: widget.isUserCompleted,
-          historyEntries: widget.workoutHistory,
+          historyEntries: scopedHistory,
+          groupLogs: widget.groupActivityLogs ?? const [],
+          useRealGroupLogs: widget.groupActivityLogs != null,
           memberNames: _members.map((m) => m.name).toList(),
         ),
       ),
@@ -732,6 +779,7 @@ class _GroupScreenState extends State<GroupScreen>
                 _isStreakRestored = true;
               });
               widget.onRestoreQuotaChanged?.call(_restoresLeft);
+              widget.onStreakRestoredToday?.call();
               HapticFeedback.mediumImpact();
               _jiggleController.forward(from: 0.0);
               ScaffoldMessenger.of(context).showSnackBar(
@@ -761,17 +809,28 @@ class _GroupScreenState extends State<GroupScreen>
     );
   }
 
+  bool get _isStreakBroken {
+    final bool allDone = _members.isNotEmpty && _members.every((m) => m.isDone);
+    final bool isPast13 = widget.isPastDeadline ?? (DateTime.now().hour >= 13);
+    return !allDone && isPast13 && !_isStreakRestored;
+  }
+
   void _showUpgradeProModal() {
     showUpgradeProBottomSheet(
       context: context,
       onUpgradeConfirmed: () {
+        final bool shouldReviveBrokenStreak = widget.hasGroup && _isStreakBroken;
         setState(() {
           _isPro = true;
           _restoresLeft = 5;
-          _isStreakRestored = true;
+          if (shouldReviveBrokenStreak) {
+            _isStreakRestored = true;
+          }
         });
         widget.onUpgradePro?.call();
-        widget.onRestoreQuotaChanged?.call(5);
+        if (shouldReviveBrokenStreak) {
+          widget.onStreakRestoredToday?.call();
+        }
         _jiggleController.forward(from: 0.0);
       },
       onProcessPayment: widget.onProcessUpgradePayment,
@@ -873,6 +932,22 @@ class _GroupScreenState extends State<GroupScreen>
       return;
     }
 
+    if (widget.onJoinGroupAsync != null) {
+      widget.onJoinGroupAsync!(code).then((errorMsg) {
+        if (!mounted) return;
+        setState(() {
+          if (errorMsg != null && errorMsg.isNotEmpty) {
+            _isJoinError = true;
+            _joinFeedback = errorMsg;
+          } else {
+            _isJoinError = false;
+            _joinFeedback = 'Successfully joined group streak';
+          }
+        });
+      });
+      return;
+    }
+
     setState(() {
       _isJoinError = false;
       _joinFeedback = 'Successfully joined group streak';
@@ -915,8 +990,7 @@ class _GroupScreenState extends State<GroupScreen>
     final streakDays = widget.streakDays;
     final isDone = widget.isUserCompleted;
     final bool allDone = _members.isNotEmpty && _members.every((m) => m.isDone);
-    final bool isPast13 = widget.isPastDeadline ?? (DateTime.now().hour >= 13);
-    final bool isStreakBroken = !allDone && isPast13 && !_isStreakRestored;
+    final bool isStreakBroken = _isStreakBroken;
     final bool isStreakLit = allDone || _isStreakRestored;
 
     return Scaffold(
@@ -1077,60 +1151,52 @@ class _GroupScreenState extends State<GroupScreen>
                                     ),
                                   ),
                                   const SizedBox(width: 12),
-                                  GestureDetector(
-                                    behavior: HitTestBehavior.opaque,
-                                    onTap: () {
-                                      setState(() {
-                                        _isStreakRestored = !_isStreakRestored;
-                                      });
-                                    },
-                                    child: Column(
-                                      children: [
-                                        AnimatedBuilder(
-                                          animation: _jiggleAnimation,
-                                          builder: (context, child) {
-                                            final scale = 1.0 +
-                                                (_jiggleController.value > 0
-                                                    ? (0.28 *
-                                                        (1.0 -
-                                                            ((_jiggleController
-                                                                            .value -
-                                                                        0.5)
-                                                                    .abs() *
-                                                                2)))
-                                                    : 0.0);
-                                            return Transform.scale(
-                                              scale: scale,
-                                              child: Transform.rotate(
-                                                angle: _jiggleAnimation.value,
-                                                child: child,
-                                              ),
-                                            );
-                                          },
-                                          child: SizedBox(
-                                            width: 52,
-                                            height: 52,
-                                            child: CustomPaint(
-                                              painter: _TikTokFlamePainter(
-                                                  isLit: isStreakLit),
+                                  Column(
+                                    children: [
+                                      AnimatedBuilder(
+                                        animation: _jiggleAnimation,
+                                        builder: (context, child) {
+                                          final scale = 1.0 +
+                                              (_jiggleController.value > 0
+                                                  ? (0.28 *
+                                                      (1.0 -
+                                                          ((_jiggleController
+                                                                          .value -
+                                                                      0.5)
+                                                                  .abs() *
+                                                              2)))
+                                                  : 0.0);
+                                          return Transform.scale(
+                                            scale: scale,
+                                            child: Transform.rotate(
+                                              angle: _jiggleAnimation.value,
+                                              child: child,
                                             ),
+                                          );
+                                        },
+                                        child: SizedBox(
+                                          width: 52,
+                                          height: 52,
+                                          child: CustomPaint(
+                                            painter: _TikTokFlamePainter(
+                                                isLit: isStreakLit),
                                           ),
                                         ),
-                                        const SizedBox(height: 2),
-                                        Text(
-                                          '$streakDays',
-                                          style: TextStyle(
-                                            fontSize: 26,
-                                            fontWeight: FontWeight.w900,
-                                            color: isStreakLit
-                                                ? const Color(0xFFFF5722)
-                                                : const Color(0xFF9CA3AF),
-                                            letterSpacing: -0.5,
-                                            height: 1.0,
-                                          ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        '$streakDays',
+                                        style: TextStyle(
+                                          fontSize: 26,
+                                          fontWeight: FontWeight.w900,
+                                          color: isStreakLit
+                                              ? const Color(0xFFFF5722)
+                                              : const Color(0xFF9CA3AF),
+                                          letterSpacing: -0.5,
+                                          height: 1.0,
                                         ),
-                                      ],
-                                    ),
+                                      ),
+                                    ],
                                   ),
                                 ],
                               ),
@@ -1253,8 +1319,10 @@ class _GroupScreenState extends State<GroupScreen>
                         Row(
                           children: [
                             Expanded(
-                              child: _buildStatCard('Capacity',
-                                  '${_members.length} / ${_isPro ? 10 : widget.maxMembers}'),
+                              child: _buildStatCard(
+                                'Capacity',
+                                '${_members.length} / ${(_isLeaderMode && _isPro && widget.maxMembers < 10) ? 10 : widget.maxMembers}',
+                              ),
                             ),
                             const SizedBox(width: 6),
                             Expanded(
@@ -1389,9 +1457,7 @@ class _GroupScreenState extends State<GroupScreen>
                                     ],
                                   ),
                                   Text(
-                                    widget.isLeader
-                                        ? 'Group Best: $streakDays'
-                                        : 'Group Best: 14',
+                                    'Group Best: ${(widget.bestStreakDays != null && widget.bestStreakDays! > streakDays) ? widget.bestStreakDays! : streakDays}',
                                     style: const TextStyle(
                                       fontSize: 11,
                                       fontWeight: FontWeight.w600,
