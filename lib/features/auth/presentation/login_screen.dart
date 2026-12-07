@@ -787,7 +787,6 @@ class _LoginScreenState extends State<LoginScreen> {
       decoration: BoxDecoration(
         color: const Color(0xFFF8FAF9),
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0xFFEAEFEA), width: 1.5),
       ),
       child: Row(
         children: [
