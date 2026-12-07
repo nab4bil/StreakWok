@@ -185,6 +185,7 @@ void main() {
       await tester.tap(repButton);
       await tester.pump();
     }
+    await tester.pump(const Duration(milliseconds: 350));
 
     // Now should enter Rest Phase (20s)
     expect(find.text('REST INTERVAL'), findsOneWidget);
@@ -200,6 +201,7 @@ void main() {
     // Skip rest
     await tester.tap(find.text('Skip Rest'));
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
 
     // Now in Plank exercise
     expect(find.text('Exercise 2 of 2'), findsOneWidget);
@@ -208,6 +210,7 @@ void main() {
     // Complete Plank
     await tester.tap(find.text('Complete Plank'));
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
 
     // Now in Summary Phase
     expect(find.text('Workout Completed!'), findsOneWidget);

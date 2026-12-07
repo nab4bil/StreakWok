@@ -29,6 +29,7 @@ class MainNavigationScreen extends StatefulWidget {
 
 class _MainNavigationScreenState extends State<MainNavigationScreen> {
   int _currentIndex = 0;
+  int? _programmaticTargetTab;
   late final PageController _pageController;
 
   late UserAccountProgress _userProgress;
@@ -67,8 +68,28 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   }
 
   void _navigateToTab(int index) {
-    if (_currentIndex == index) return;
-    setState(() => _currentIndex = index);
+    if (_currentIndex == index &&
+        (!_pageController.hasClients ||
+            _pageController.page?.round() == index)) {
+      return;
+    }
+    setState(() {
+      _currentIndex = index;
+      _programmaticTargetTab = index;
+    });
+    if (_pageController.hasClients) {
+      _pageController
+          .animateToPage(
+            index,
+            duration: const Duration(milliseconds: 280),
+            curve: Curves.easeOutCubic,
+          )
+          .whenComplete(() {
+        if (mounted && _programmaticTargetTab == index) {
+          _programmaticTargetTab = null;
+        }
+      });
+    }
   }
 
   Future<void> _loadUserProgress() async {
@@ -641,9 +662,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
                         }
                         if (!context.mounted) return;
                         Navigator.pop(context);
-                        if (_pageController.hasClients) {
-                          _pageController.jumpToPage(1);
-                        }
+                        _navigateToTab(1);
                         ScaffoldMessenger.of(context).showSnackBar(
                           SnackBar(
                             content: const Text('Successfully joined group streak'),
@@ -910,9 +929,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
 
                         if (!context.mounted) return;
                         Navigator.pop(context);
-                        if (_pageController.hasClients) {
-                          _pageController.jumpToPage(1);
-                        }
+                        _navigateToTab(1);
                         ScaffoldMessenger.of(context).showSnackBar(
                           SnackBar(
                             content: Text('Group "$gName" created! Invite code: ${_userProgress.inviteCode}'),
@@ -1032,9 +1049,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         );
         await _updateUserProgress(updated);
         if (!mounted) return null;
-        setState(() {
-          _currentIndex = 1;
-        });
+        _navigateToTab(1);
         return null;
       }
       if (!res.fallbackAllowed) {
@@ -1057,9 +1072,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       );
       await _updateUserProgress(updated);
       if (!mounted) return null;
-      setState(() {
-        _currentIndex = 1;
-      });
+      _navigateToTab(1);
       return null;
     }
 
@@ -1111,9 +1124,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         await _updateUserProgress(updated);
         await _onCloudGroupSnapshot(res.group!, uid);
         if (!mounted) return null;
-        setState(() {
-          _currentIndex = 1;
-        });
+        _navigateToTab(1);
         return null;
       }
       if (!res.fallbackAllowed) {
@@ -1140,9 +1151,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     );
     await _updateUserProgress(updated);
     if (!mounted) return null;
-    setState(() {
-      _currentIndex = 1;
-    });
+    _navigateToTab(1);
     return null;
   }
 
@@ -1395,9 +1404,22 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     ];
 
     return Scaffold(
-      body: IndexedStack(
-        index: _currentIndex,
-        children: screens,
+      body: PageView(
+        controller: _pageController,
+        onPageChanged: (index) {
+          if (_programmaticTargetTab != null) {
+            if (index == _programmaticTargetTab) {
+              _programmaticTargetTab = null;
+            }
+            return;
+          }
+          if (_currentIndex != index) {
+            setState(() => _currentIndex = index);
+          }
+        },
+        children: screens
+            .map((screen) => _KeepAliveWrapper(child: screen))
+            .toList(),
       ),
       // Bottom Navigation Bar Responsif (Bebas Overflow di Semua Layar & Identik dengan bottom-nav HTML)
       bottomNavigationBar: Container(
@@ -1463,7 +1485,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
 /// Helper wrapper to retain page state and scroll positions during PageView transitions.
 class _KeepAliveWrapper extends StatefulWidget {
   final Widget child;
-  const _KeepAliveWrapper({super.key, required this.child});
+  const _KeepAliveWrapper({required this.child});
 
   @override
   State<_KeepAliveWrapper> createState() => _KeepAliveWrapperState();

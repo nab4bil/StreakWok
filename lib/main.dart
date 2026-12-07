@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'core/constants/app_colors.dart';
+import 'core/navigation/slide_page_route.dart';
 import 'core/services/firebase_sync_service.dart';
 import 'features/auth/presentation/login_screen.dart';
 import 'features/navigation/main_navigation_screen.dart';
@@ -70,8 +71,12 @@ class StreakWokApp extends StatelessWidget {
         ),
         pageTransitionsTheme: const PageTransitionsTheme(
           builders: {
-            TargetPlatform.android: CupertinoPageTransitionsBuilder(),
-            TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
+            TargetPlatform.android: SlidePageTransitionsBuilder(),
+            TargetPlatform.iOS: SlidePageTransitionsBuilder(),
+            TargetPlatform.fuchsia: SlidePageTransitionsBuilder(),
+            TargetPlatform.linux: SlidePageTransitionsBuilder(),
+            TargetPlatform.macOS: SlidePageTransitionsBuilder(),
+            TargetPlatform.windows: SlidePageTransitionsBuilder(),
           },
         ),
         useMaterial3: true,

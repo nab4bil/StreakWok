@@ -1,6 +1,6 @@
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import '../../../core/navigation/slide_page_route.dart';
 import '../domain/workout_plan_model.dart';
 import '../../group/presentation/group_screen.dart' show GroupMemberItem;
 import '../../workout_session/presentation/workout_session_screen.dart';
@@ -169,7 +169,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }) async {
     final result = await Navigator.push<WorkoutSessionResult>(
       context,
-      CupertinoPageRoute(
+      SlidePageRoute(
         builder: (context) => WorkoutSessionScreen(
           dayPlan: plan,
           userName: widget.userName,

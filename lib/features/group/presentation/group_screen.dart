@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import '../../../core/constants/app_colors.dart';
+import '../../../core/navigation/slide_page_route.dart';
 import '../../../core/services/user_progress_service.dart';
 import '../../dashboard/domain/workout_plan_model.dart';
 import '../../profile/presentation/upgrade_pro_sheet.dart';
@@ -698,7 +699,7 @@ class _GroupScreenState extends State<GroupScreen>
 
     Navigator.push(
       context,
-      MaterialPageRoute(
+      SlidePageRoute(
         builder: (context) => GroupHistoryScreen(
           groupName: widget.groupName,
           isLeader: widget.isLeader,
@@ -1037,9 +1038,24 @@ class _GroupScreenState extends State<GroupScreen>
 
             // Body Content Area
             Expanded(
-              child: widget.hasGroup
-                  ? ListView(
-                      key: const ValueKey('group_active_list'),
+              child: ClipRect(
+                child: AnimatedSwitcher(
+                  duration: SlidePageTransitions.defaultDuration,
+                  transitionBuilder: (child, animation) {
+                    final activeKey = ValueKey(
+                      widget.hasGroup ? 'group_active_list' : 'group_empty_list',
+                    );
+                    return SlidePageTransitions
+                        .buildDirectionalSwitcherTransition(
+                      child: child,
+                      animation: animation,
+                      activeKey: activeKey,
+                      forward: widget.hasGroup,
+                    );
+                  },
+                  child: widget.hasGroup
+                      ? ListView(
+                          key: const ValueKey('group_active_list'),
                       padding: const EdgeInsets.fromLTRB(16, 6, 16, 24),
                       children: [
                         // CARD 1: GROUP HERO & STREAK BANNER (group-hero-card)
@@ -2066,6 +2082,8 @@ class _GroupScreenState extends State<GroupScreen>
                         const SizedBox(height: 30),
                       ],
                     ),
+                ),
+              ),
             ),
           ],
         ),

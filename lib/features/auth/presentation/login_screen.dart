@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../../core/constants/app_colors.dart';
+import '../../../core/navigation/slide_page_route.dart';
 import '../../../core/services/firebase_sync_service.dart';
 import '../../../core/services/user_progress_service.dart';
 import '../../dashboard/domain/workout_plan_model.dart';
@@ -124,7 +125,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
         Navigator.pushReplacement(
           context,
-          MaterialPageRoute(
+          SlidePageRoute(
             builder: (context) => MainNavigationScreen(
               userName: existingUsername!,
               userEmail: chosenEmail,
@@ -590,7 +591,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                 if (!mounted) return;
                                 Navigator.pushReplacement(
                                   this.context,
-                                  MaterialPageRoute(
+                                  SlidePageRoute(
                                     builder: (context) => MainNavigationScreen(
                                       userName: sanitizedName,
                                       userEmail: googleUser.email,

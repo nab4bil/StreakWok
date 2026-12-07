@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lottie/lottie.dart';
 import '../../../core/constants/app_colors.dart';
+import '../../../core/navigation/slide_page_route.dart';
 import '../../dashboard/domain/workout_plan_model.dart';
 import '../../pose_detection/data/camera_image_converter.dart';
 import '../../pose_detection/data/mlkit_pose_detector.dart';
@@ -794,9 +795,25 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
       child: Scaffold(
         backgroundColor: AppColors.background,
         body: SafeArea(
-          child: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 300),
-            child: _buildBodyForCurrentPhase(),
+          child: ClipRect(
+            child: Builder(
+              builder: (context) {
+                final currentBody = _buildBodyForCurrentPhase();
+                final activeKey = currentBody.key!;
+                return AnimatedSwitcher(
+                  duration: SlidePageTransitions.defaultDuration,
+                  transitionBuilder: (child, animation) {
+                    return SlidePageTransitions
+                        .buildDirectionalSwitcherTransition(
+                      child: child,
+                      animation: animation,
+                      activeKey: activeKey,
+                    );
+                  },
+                  child: currentBody,
+                );
+              },
+            ),
           ),
         ),
       ),

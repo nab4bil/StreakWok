@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../../../core/navigation/slide_page_route.dart';
 import '../../../core/services/firebase_sync_service.dart';
 import '../../auth/presentation/login_screen.dart';
 import 'upgrade_pro_sheet.dart';
@@ -92,7 +93,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
               if (!mounted) return;
               Navigator.pushAndRemoveUntil(
                 this.context,
-                MaterialPageRoute(builder: (context) => const LoginScreen()),
+                SlidePageRoute(
+                  builder: (context) => const LoginScreen(),
+                  slideFromLeft: true,
+                ),
                 (route) => false,
               );
             },
