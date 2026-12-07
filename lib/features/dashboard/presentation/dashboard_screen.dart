@@ -448,162 +448,201 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Widget build(BuildContext context) {
     final streakDays = widget.streakDays;
 
-    return Scaffold(
-      backgroundColor: const Color(0xFFFAFCFB),
-      body: SafeArea(
-        child: Column(
+    final topHeader = GestureDetector(
+      onTap: _scrollToTop,
+      behavior: HitTestBehavior.opaque,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+        decoration: const BoxDecoration(
+          color: Color(0xFFFAFCFB),
+          border: Border(bottom: BorderSide(color: Color(0xFFEEF2F0))),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            // Pinned Top Header (Tap to Scroll to Top - Identik dengan dashboard_screen.html)
-            GestureDetector(
-              onTap: _scrollToTop,
-              behavior: HitTestBehavior.opaque,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-                decoration: const BoxDecoration(
-                  color: Color(0xFFFAFCFB),
-                  border: Border(bottom: BorderSide(color: Color(0xFFEEF2F0))),
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          RichText(
-                            text: const TextSpan(
-                              style: TextStyle(
-                                fontSize: 28,
-                                fontWeight: FontWeight.w800,
-                                color: Color(0xFF1A1D1E),
-                                letterSpacing: -0.5,
-                              ),
-                              children: [
-                                TextSpan(text: 'Streak'),
-                                TextSpan(
-                                  text: 'Wok',
-                                  style: TextStyle(color: Color(0xFF00D09E)),
-                                ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          RichText(
-                            text: TextSpan(
-                              style: const TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                                color: Color(0xFF1A1D1E),
-                              ),
-                              children: [
-                                const TextSpan(
-                                  text: 'Yo! ',
-                                  style: TextStyle(
-                                    color: Color(0xFF00D09E),
-                                    fontWeight: FontWeight.w800,
-                                  ),
-                                ),
-                                TextSpan(text: widget.userName.toLowerCase()),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    if (!widget.hasGroup) ...[
-                      Tooltip(
-                        message: 'Workout Difficulty (${widget.workoutDifficulty})',
-                        child: Material(
-                          color: Colors.transparent,
-                          child: InkWell(
-                            key: const Key('solo_difficulty_settings_btn'),
-                            customBorder: const CircleBorder(),
-                            onTap: _showSoloDifficultySheet,
-                            child: const Padding(
-                              padding: EdgeInsets.all(6),
-                              child: Icon(
-                                Icons.settings_outlined,
-                                size: 24,
-                                color: Color(0xFF1A1D1E),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ),
-
-            const SizedBox(height: 10),
-
-            // PINNED GROUP CARD (Tidak tenggelam saat scroll ke bawah)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 18),
-              child: widget.hasGroup
-                  ? _buildInGroupCard(streakDays)
-                  : _buildNoGroupCard(),
-            ),
-
-            const SizedBox(height: 10),
-
-            // PINNED WORKOUT PLAN HEADER WITH PERMANENT GREEN SHORTCUT BUTTON
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 18),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text(
-                    'Workout Plan',
-                    style: TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w800,
-                      color: Color(0xFF1A1D1E),
-                      letterSpacing: -0.2,
+                  RichText(
+                    text: const TextSpan(
+                      style: TextStyle(
+                        fontSize: 28,
+                        fontWeight: FontWeight.w800,
+                        color: Color(0xFF1A1D1E),
+                        letterSpacing: -0.5,
+                      ),
+                      children: [
+                        TextSpan(text: 'Streak'),
+                        TextSpan(
+                          text: 'Wok',
+                          style: TextStyle(color: Color(0xFF00D09E)),
+                        ),
+                      ],
                     ),
                   ),
-                  GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: _scrollToToday,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 5,
+                  const SizedBox(height: 2),
+                  RichText(
+                    text: TextSpan(
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF1A1D1E),
                       ),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF00D09E),
-                        borderRadius: BorderRadius.circular(14),
-                        boxShadow: [
-                          BoxShadow(
-                            color: const Color(0xFF00D09E).withValues(alpha: 0.3),
-                            blurRadius: 8,
-                            offset: const Offset(0, 2),
+                      children: [
+                        const TextSpan(
+                          text: 'Yo! ',
+                          style: TextStyle(
+                            color: Color(0xFF00D09E),
+                            fontWeight: FontWeight.w800,
                           ),
-                        ],
-                      ),
-                      child: Text(
-                        'Day ${widget.currentActiveDay}',
-                        style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w800,
-                          color: Colors.white,
-                          letterSpacing: 0.2,
                         ),
-                      ),
+                        TextSpan(text: widget.userName.toLowerCase()),
+                      ],
                     ),
                   ),
                 ],
               ),
             ),
-
-            const SizedBox(height: 20),
-
-            // EXPANDED SCROLLABLE TIMELINE
-            Expanded(
-              child: _buildTimelineSection(),
-            ),
+            if (!widget.hasGroup) ...[
+              Tooltip(
+                message: 'Workout Difficulty (${widget.workoutDifficulty})',
+                child: Material(
+                  color: Colors.transparent,
+                  child: InkWell(
+                    key: const Key('solo_difficulty_settings_btn'),
+                    customBorder: const CircleBorder(),
+                    onTap: _showSoloDifficultySheet,
+                    child: const Padding(
+                      padding: EdgeInsets.all(6),
+                      child: Icon(
+                        Icons.settings_outlined,
+                        size: 24,
+                        color: Color(0xFF1A1D1E),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ],
+        ),
+      ),
+    );
+
+    final groupCard = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 18),
+      child: widget.hasGroup
+          ? _buildInGroupCard(streakDays)
+          : _buildNoGroupCard(),
+    );
+
+    final workoutPlanHeader = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 18),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          const Text(
+            'Workout Plan',
+            style: TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.w800,
+              color: Color(0xFF1A1D1E),
+              letterSpacing: -0.2,
+            ),
+          ),
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: _scrollToToday,
+            child: Container(
+              padding: const EdgeInsets.symmetric(
+                horizontal: 12,
+                vertical: 5,
+              ),
+              decoration: BoxDecoration(
+                color: const Color(0xFF00D09E),
+                borderRadius: BorderRadius.circular(14),
+                boxShadow: [
+                  BoxShadow(
+                    color: const Color(0xFF00D09E).withValues(alpha: 0.3),
+                    blurRadius: 8,
+                    offset: const Offset(0, 2),
+                  ),
+                ],
+              ),
+              child: Text(
+                'Day ${widget.currentActiveDay}',
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                  color: Colors.white,
+                  letterSpacing: 0.2,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    return Scaffold(
+      backgroundColor: const Color(0xFFFAFCFB),
+      body: SafeArea(
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final isLandscape =
+                constraints.maxWidth > constraints.maxHeight &&
+                constraints.maxWidth >= 560;
+
+            if (isLandscape) {
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(
+                    flex: 5,
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.only(bottom: 16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          topHeader,
+                          const SizedBox(height: 12),
+                          groupCard,
+                        ],
+                      ),
+                    ),
+                  ),
+                  Expanded(
+                    flex: 6,
+                    child: Column(
+                      children: [
+                        const SizedBox(height: 14),
+                        workoutPlanHeader,
+                        const SizedBox(height: 12),
+                        Expanded(
+                          child: _buildTimelineSection(),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              );
+            }
+
+            return Column(
+              children: [
+                topHeader,
+                const SizedBox(height: 10),
+                groupCard,
+                const SizedBox(height: 10),
+                workoutPlanHeader,
+                const SizedBox(height: 20),
+                Expanded(
+                  child: _buildTimelineSection(),
+                ),
+              ],
+            );
+          },
         ),
       ),
     );
@@ -677,15 +716,20 @@ class _DashboardScreenState extends State<DashboardScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                widget.groupName,
-                style: const TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w800,
-                  color: Color(0xFF1A1D1E),
-                  letterSpacing: -0.2,
+              Expanded(
+                child: Text(
+                  widget.groupName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFF1A1D1E),
+                    letterSpacing: -0.2,
+                  ),
                 ),
               ),
+              const SizedBox(width: 8),
               GestureDetector(
                 onTap: widget.onViewGroup,
                 child: Row(

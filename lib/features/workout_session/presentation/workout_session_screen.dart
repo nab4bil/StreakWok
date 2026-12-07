@@ -70,6 +70,30 @@ class WorkoutSessionScreen extends StatefulWidget {
     this.enableLiveCamera,
   });
 
+  /// Returns at most one primary front camera and one primary back camera
+  /// (front first so sessions default to selfie tracking when available).
+  static List<CameraDescription> selectPrimaryCameras(
+    List<CameraDescription> rawCameras,
+  ) {
+    if (rawCameras.isEmpty) return const [];
+    CameraDescription? primaryFront;
+    CameraDescription? primaryBack;
+    for (final camera in rawCameras) {
+      if (camera.lensDirection == CameraLensDirection.front &&
+          primaryFront == null) {
+        primaryFront = camera;
+      } else if (camera.lensDirection == CameraLensDirection.back &&
+          primaryBack == null) {
+        primaryBack = camera;
+      }
+    }
+    final filtered = <CameraDescription>[
+      if (primaryFront != null) primaryFront,
+      if (primaryBack != null) primaryBack,
+    ];
+    return filtered.isNotEmpty ? filtered : [rawCameras.first];
+  }
+
   @override
   State<WorkoutSessionScreen> createState() => _WorkoutSessionScreenState();
 }
@@ -225,7 +249,9 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
     }
 
     try {
-      final cameras = _cameras.isNotEmpty ? _cameras : await availableCameras();
+      final cameras = _cameras.isNotEmpty
+          ? _cameras
+          : WorkoutSessionScreen.selectPrimaryCameras(await availableCameras());
       if (_isDisposed || !mounted) return;
 
       if (cameras.isEmpty) {
@@ -241,10 +267,7 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
           cameraIndexOverride < cameras.length) {
         _selectedCameraIndex = cameraIndexOverride;
       } else {
-        final frontIdx = cameras.indexWhere(
-          (c) => c.lensDirection == CameraLensDirection.front,
-        );
-        _selectedCameraIndex = frontIdx >= 0 ? frontIdx : 0;
+        _selectedCameraIndex = 0;
       }
 
       await _disposeCameraOnly();
@@ -309,6 +332,7 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
     final nextIndex = (_selectedCameraIndex + 1) % _cameras.length;
     setState(() {
       _latestLandmarks = const [];
+      _latestImageSize = Size.zero;
       _isHoldingPlankForm = false;
       _lastPlankHoldAt = null;
       _primaryAngle = null;
@@ -845,99 +869,102 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
       key: ValueKey(
         isUnavailable ? 'camera_unavailable_view' : 'camera_permission_denied_view',
       ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 24),
-        child: Container(
-          padding: const EdgeInsets.all(24),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(24),
-            border: Border.all(color: AppColors.border, width: 1.5),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 68,
-                height: 68,
-                decoration: const BoxDecoration(
-                  color: Color(0xFFFEF2F2),
-                  shape: BoxShape.circle,
-                ),
-                child: const Icon(
-                  Icons.videocam_off_rounded,
-                  color: Color(0xFFEF4444),
-                  size: 34,
-                ),
-              ),
-              const SizedBox(height: 18),
-              Text(
-                isUnavailable ? 'Kamera Tidak Tersedia' : 'Akses Kamera Diperlukan',
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  fontSize: 19,
-                  fontWeight: FontWeight.w800,
-                  color: AppColors.textMain,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                isUnavailable
-                    ? 'Kamera diperlukan untuk validasi pose latihan. Pastikan tidak dipakai aplikasi lain lalu coba lagi.'
-                    : 'Izinkan akses kamera untuk memulai latihan.',
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  fontSize: 13,
-                  color: AppColors.textMuted,
-                  height: 1.4,
-                ),
-              ),
-              const SizedBox(height: 22),
-              SizedBox(
-                width: double.infinity,
-                height: 48,
-                child: ElevatedButton(
-                  key: const Key('retry_camera_permission_btn'),
-                  onPressed: () => _initCamera(),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.primary,
-                    foregroundColor: Colors.white,
-                    elevation: 0,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
-                    ),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 460),
+          child: Container(
+            padding: const EdgeInsets.all(24),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(24),
+              border: Border.all(color: AppColors.border, width: 1.5),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 68,
+                  height: 68,
+                  decoration: const BoxDecoration(
+                    color: Color(0xFFFEF2F2),
+                    shape: BoxShape.circle,
                   ),
-                  child: Text(
-                    isUnavailable ? 'Coba Lagi' : 'Izinkan Akses Kamera',
-                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                  child: const Icon(
+                    Icons.videocam_off_rounded,
+                    color: Color(0xFFEF4444),
+                    size: 34,
                   ),
                 ),
-              ),
-              const SizedBox(height: 8),
-              TextButton(
-                onPressed: () async {
-                  _countdownTimer?.cancel();
-                  _workoutTimer?.cancel();
-                  _restTimer?.cancel();
-                  await _disposeCameraPipeline();
-                  if (!mounted) return;
-                  Navigator.of(context).pop(
-                    WorkoutSessionResult(
-                      action: WorkoutSessionExitAction.quit,
-                      dayNumber: widget.dayPlan.dayNumber,
-                      exerciseIndex: 0,
-                    ),
-                  );
-                },
-                child: const Text(
-                  'Kembali',
-                  style: TextStyle(
+                const SizedBox(height: 18),
+                Text(
+                  isUnavailable ? 'Kamera Tidak Tersedia' : 'Akses Kamera Diperlukan',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: 19,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.textMain,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  isUnavailable
+                      ? 'Kamera diperlukan untuk validasi pose latihan. Pastikan tidak dipakai aplikasi lain lalu coba lagi.'
+                      : 'Izinkan akses kamera untuk memulai latihan.',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: 13,
                     color: AppColors.textMuted,
-                    fontWeight: FontWeight.w700,
+                    height: 1.4,
                   ),
                 ),
-              ),
-            ],
+                const SizedBox(height: 22),
+                SizedBox(
+                  width: double.infinity,
+                  height: 48,
+                  child: ElevatedButton(
+                    key: const Key('retry_camera_permission_btn'),
+                    onPressed: () => _initCamera(),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.primary,
+                      foregroundColor: Colors.white,
+                      elevation: 0,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                    child: Text(
+                      isUnavailable ? 'Coba Lagi' : 'Izinkan Akses Kamera',
+                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TextButton(
+                  onPressed: () async {
+                    _countdownTimer?.cancel();
+                    _workoutTimer?.cancel();
+                    _restTimer?.cancel();
+                    await _disposeCameraPipeline();
+                    if (!mounted) return;
+                    Navigator.of(context).pop(
+                      WorkoutSessionResult(
+                        action: WorkoutSessionExitAction.quit,
+                        dayNumber: widget.dayPlan.dayNumber,
+                        exerciseIndex: 0,
+                      ),
+                    );
+                  },
+                  child: const Text(
+                    'Kembali',
+                    style: TextStyle(
+                      color: AppColors.textMuted,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -1018,6 +1045,81 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
     );
   }
 
+  bool _isLandscapeLayout(BoxConstraints constraints) =>
+      constraints.maxWidth > constraints.maxHeight && constraints.maxWidth >= 560;
+
+  Widget _buildCircleTimerBadge({
+    required int seconds,
+    required double diameter,
+    required double fontSize,
+    String? subtitle,
+  }) {
+    return Container(
+      width: diameter,
+      height: diameter,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: Colors.white,
+        border: Border.all(color: AppColors.primary, width: 2.5),
+      ),
+      alignment: Alignment.center,
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Text(
+            '$seconds',
+            style: TextStyle(
+              fontSize: fontSize,
+              fontWeight: FontWeight.w900,
+              color: AppColors.primary,
+              height: subtitle != null ? 1.1 : 1.0,
+            ),
+          ),
+          if (subtitle != null)
+            Text(
+              subtitle,
+              style: const TextStyle(
+                fontSize: 10,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 1.2,
+                color: AppColors.textMuted,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPhaseLottiePreview(
+    String exerciseName,
+    String? lottieAsset, {
+    double height = 200,
+  }) {
+    return SizedBox(
+      height: height,
+      child: lottieAsset != null
+          ? Lottie.asset(
+              lottieAsset,
+              fit: BoxFit.contain,
+              repeat: true,
+              errorBuilder: (context, error, stackTrace) => Center(
+                child: Icon(
+                  _getExerciseIcon(exerciseName),
+                  size: 56,
+                  color: AppColors.primary,
+                ),
+              ),
+            )
+          : Center(
+              child: Icon(
+                _getExerciseIcon(exerciseName),
+                size: 56,
+                color: AppColors.primary,
+              ),
+            ),
+    );
+  }
+
   // 1. COUNTDOWN PHASE (Light Theme sesuai SDD with Animated Preview)
   Widget _buildCountdownPhase() {
     final lottieAsset = _getExerciseLottieAsset(_currentExerciseName);
@@ -1025,11 +1127,11 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
     return Stack(
       key: const ValueKey('countdown_view'),
       children: [
-        Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final isLandscape = _isLandscapeLayout(constraints);
+            final headerInfo = Column(
+              mainAxisSize: MainAxisSize.min,
               children: [
                 const Text(
                   'GET READY!',
@@ -1040,33 +1142,25 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
                     color: AppColors.textMuted,
                   ),
                 ),
-                const SizedBox(height: 18),
-                Container(
-                  width: 120,
-                  height: 120,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: Colors.white,
-                    border: Border.all(color: AppColors.primary, width: 2.5),
-                  ),
-                  alignment: Alignment.center,
-                  child: Text(
-                    '$_countdownSeconds',
-                    style: const TextStyle(
-                      fontSize: 54,
-                      fontWeight: FontWeight.w900,
-                      color: AppColors.primary,
-                    ),
-                  ),
+                SizedBox(height: isLandscape ? 12 : 18),
+                _buildCircleTimerBadge(
+                  seconds: _countdownSeconds,
+                  diameter: isLandscape ? 102 : 120,
+                  fontSize: isLandscape ? 46 : 54,
                 ),
-                const SizedBox(height: 18),
+                SizedBox(height: isLandscape ? 12 : 18),
                 const Text(
                   'Starting with:',
-                  style: TextStyle(fontSize: 13, color: AppColors.textMuted, fontWeight: FontWeight.w600),
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: AppColors.textMuted,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
                 const SizedBox(height: 4),
                 Text(
                   _currentExerciseName,
+                  textAlign: TextAlign.center,
                   style: const TextStyle(
                     fontSize: 20,
                     fontWeight: FontWeight.w800,
@@ -1075,30 +1169,491 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
                 ),
                 const SizedBox(height: 8),
                 _buildCameraGuideBadge(_currentExerciseName),
-                const SizedBox(height: 12),
+              ],
+            );
 
-                // Enlarged borderless Lottie animation
-                SizedBox(
-                  height: 200,
-                  child: lottieAsset != null
-                      ? Lottie.asset(
-                          lottieAsset,
-                          fit: BoxFit.contain,
-                          repeat: true,
-                          errorBuilder: (context, error, stackTrace) => Center(
-                            child: Icon(_getExerciseIcon(_currentExerciseName), size: 56, color: AppColors.primary),
-                          ),
+            final lottiePreview = _buildPhaseLottiePreview(
+              _currentExerciseName,
+              lottieAsset,
+              height: isLandscape ? 170 : 200,
+            );
+
+            return Center(
+              child: SingleChildScrollView(
+                padding: EdgeInsets.symmetric(
+                  horizontal: 24,
+                  vertical: isLandscape ? 12 : 20,
+                ),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: isLandscape ? 780 : 480,
+                  ),
+                  child: isLandscape
+                      ? Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            Expanded(child: headerInfo),
+                            const SizedBox(width: 24),
+                            Expanded(child: lottiePreview),
+                          ],
                         )
-                      : Center(
-                          child: Icon(_getExerciseIcon(_currentExerciseName), size: 56, color: AppColors.primary),
+                      : Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            headerInfo,
+                            const SizedBox(height: 12),
+                            lottiePreview,
+                          ],
                         ),
+                ),
+              ),
+            );
+          },
+        ),
+        if (_isPaused) _buildPauseOverlay(),
+      ],
+    );
+  }
+
+  Widget _buildSessionHeaderBar({bool compact = false}) {
+    final progressLabel = _totalSets > 1
+        ? 'Set $_currentSet/$_totalSets • Exercise ${_currentExerciseIndex + 1} of ${_exercises.length}'
+        : 'Exercise ${_currentExerciseIndex + 1} of ${_exercises.length}';
+
+    return Container(
+      padding: EdgeInsets.symmetric(
+        horizontal: compact ? 8 : 18,
+        vertical: compact ? 6 : 12,
+      ),
+      decoration: const BoxDecoration(
+        color: AppColors.background,
+        border: Border(bottom: BorderSide(color: Color(0xFFEEF2F0))),
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          IconButton(
+            onPressed: _showExitOptionsDialog,
+            icon: const Icon(
+              Icons.arrow_back_rounded,
+              color: AppColors.textMain,
+              size: 24,
+            ),
+            tooltip: 'Back',
+          ),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: compact
+                  ? CrossAxisAlignment.start
+                  : CrossAxisAlignment.center,
+              children: [
+                Text(
+                  'Day ${widget.dayPlan.dayNumber} • ${widget.dayPlan.category}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: compact ? 14 : 15,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.textMain,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  progressLabel,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.textMuted,
+                  ),
                 ),
               ],
             ),
           ),
+          if (!compact) const SizedBox(width: 48),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAiStatusPill() {
+    return GestureDetector(
+      key: const Key('ai_tracker_debug_toggle'),
+      onTap: _toggleDebugManualControls,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: _showDebugManualControls && kDebugMode
+              ? const Color(0xFFFEF3C7)
+              : const Color(0xFFE8F9F3),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: _showDebugManualControls && kDebugMode
+                ? const Color(0xFFF59E0B)
+                : const Color(0xFFBCEBDC),
+          ),
         ),
-        if (_isPaused) _buildPauseOverlay(),
-      ],
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(
+                color: _showDebugManualControls && kDebugMode
+                    ? const Color(0xFFD97706)
+                    : AppColors.primary,
+                shape: BoxShape.circle,
+              ),
+            ),
+            const SizedBox(width: 6),
+            Text(
+              _showDebugManualControls && kDebugMode
+                  ? 'AI Pose Tracker Active (Debug)'
+                  : 'AI Pose Tracker Active',
+              style: TextStyle(
+                color: _showDebugManualControls && kDebugMode
+                    ? const Color(0xFFB45309)
+                    : const Color(0xFF007A58),
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPoseFeedbackPill({double maxWidth = 215}) {
+    return Container(
+      constraints: BoxConstraints(maxWidth: maxWidth),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.9),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Text(
+        _primaryAngle != null
+            ? '$_poseFeedback (${_primaryAngle!.round()}°)'
+            : _poseFeedback,
+        style: TextStyle(
+          color:
+              _isHoldingPlankForm ? const Color(0xFF007A58) : AppColors.textMain,
+          fontSize: 11,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+    );
+  }
+
+  Widget? _buildSwitchCameraButton() {
+    if (_cameraState != _CameraPipelineState.active || _cameras.length <= 1) {
+      return null;
+    }
+    return Tooltip(
+      message: _activeCamera?.lensDirection == CameraLensDirection.front
+          ? 'Switch to back camera'
+          : 'Switch to front camera',
+      child: GestureDetector(
+        key: const Key('switch_camera_btn'),
+        onTap: _switchCamera,
+        child: Container(
+          padding: const EdgeInsets.all(7),
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.92),
+            shape: BoxShape.circle,
+            border: Border.all(color: AppColors.border),
+          ),
+          child: const Icon(
+            Icons.cameraswitch_rounded,
+            color: AppColors.textMain,
+            size: 16,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStopwatchPill() {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.92),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.timer_outlined, color: AppColors.textMain, size: 14),
+          const SizedBox(width: 4),
+          Text(
+            _formatDuration(_totalElapsedSeconds),
+            style: const TextStyle(
+              color: AppColors.textMain,
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              fontFeatures: [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildExerciseCounterCard({
+    bool compact = false,
+    bool showPoseFeedback = false,
+  }) {
+    return Container(
+      width: double.infinity,
+      padding: EdgeInsets.symmetric(
+        vertical: compact ? 12 : 16,
+        horizontal: compact ? 12 : 16,
+      ),
+      decoration: BoxDecoration(
+        color: _cameraState == _CameraPipelineState.active
+            ? Colors.white.withValues(alpha: 0.92)
+            : const Color(0xFFFAFCFB),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            _currentExerciseName,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: AppColors.textMain,
+              fontSize: compact ? 18 : 20,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 6),
+          if (_isTimedExercise) ...[
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Text(
+                    '${_timedSecondsRemaining}s',
+                    style: TextStyle(
+                      color: _cameraState == _CameraPipelineState.active &&
+                              !_isHoldingPlankForm
+                          ? const Color(0xFFD97706)
+                          : AppColors.primary,
+                      fontSize: compact ? 32 : 36,
+                      fontWeight: FontWeight.w900,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    '/ ${_plankDurationSeconds}s remaining',
+                    style: const TextStyle(
+                      color: AppColors.textMuted,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (_cameraState == _CameraPipelineState.active) ...[
+              const SizedBox(height: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: _isHoldingPlankForm
+                      ? const Color(0xFFE8F9F3)
+                      : const Color(0xFFFEF3C7),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Text(
+                  _isHoldingPlankForm
+                      ? 'HOLDING • Timer running'
+                      : 'PAUSED • Hold valid plank form',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: _isHoldingPlankForm
+                        ? const Color(0xFF007A58)
+                        : const Color(0xFFB45309),
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+          ] else
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Text(
+                    '$_currentReps',
+                    style: TextStyle(
+                      color: AppColors.primary,
+                      fontSize: compact ? 34 : 40,
+                      fontWeight: FontWeight.w900,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    '/ $_targetReps Reps',
+                    style: const TextStyle(
+                      color: AppColors.textMuted,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          if (showPoseFeedback && _cameraState == _CameraPipelineState.active) ...[
+            const SizedBox(height: 8),
+            _buildPoseFeedbackPill(maxWidth: double.infinity),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCameraViewport({required bool showOverlayControls}) {
+    final switchBtn = _buildSwitchCameraButton();
+
+    return Container(
+      width: double.infinity,
+      height: double.infinity,
+      decoration: BoxDecoration(
+        color: _cameraState == _CameraPipelineState.active
+            ? const Color(0xFF0F172A)
+            : Colors.white,
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(
+          color: AppColors.border,
+          width: 1.5,
+        ),
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(22.5),
+        child: Stack(
+          children: [
+            if (_cameraState == _CameraPipelineState.active &&
+                _cameraController != null &&
+                _cameraController!.value.isInitialized)
+              _buildLiveCameraFeed()
+            else ...[
+              // Fallback Simulation Canvas (headless tests / no camera)
+              Center(
+                child: Icon(
+                  _getExerciseIcon(_currentExerciseName),
+                  size: 160,
+                  color: const Color(0xFFF4F7F5),
+                ),
+              ),
+              AnimatedBuilder(
+                animation: _pulseController,
+                builder: (context, child) {
+                  return CustomPaint(
+                    size: Size.infinite,
+                    painter: _PoseSkeletonPainter(
+                      pulseFactor: _pulseController.value,
+                      exerciseName: _currentExerciseName,
+                    ),
+                  );
+                },
+              ),
+            ],
+
+            // AI Tracker Status Pill & Framing Guide (Top Left inside viewport)
+            Positioned(
+              top: 14,
+              left: 14,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _buildAiStatusPill(),
+                  const SizedBox(height: 6),
+                  _buildCameraGuideBadge(_currentExerciseName, compact: true),
+                  if (showOverlayControls &&
+                      _cameraState == _CameraPipelineState.active) ...[
+                    const SizedBox(height: 6),
+                    _buildPoseFeedbackPill(),
+                  ],
+                ],
+              ),
+            ),
+
+            if (showOverlayControls) ...[
+              Positioned(
+                top: 14,
+                right: 14,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (switchBtn != null) ...[
+                      switchBtn,
+                      const SizedBox(width: 6),
+                    ],
+                    _buildStopwatchPill(),
+                  ],
+                ),
+              ),
+              Positioned(
+                bottom: 16,
+                left: 16,
+                right: 16,
+                child: _buildExerciseCounterCard(),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildManualActionButton({EdgeInsetsGeometry? padding}) {
+    return Padding(
+      padding: padding ?? const EdgeInsets.fromLTRB(18, 0, 18, 16),
+      child: SizedBox(
+        width: double.infinity,
+        height: 50,
+        child: ElevatedButton.icon(
+          onPressed: _incrementRep,
+          icon: Icon(
+            _isTimedExercise
+                ? Icons.fast_forward_rounded
+                : Icons.add_circle_outline_rounded,
+            size: 20,
+          ),
+          label: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              _cameraState == _CameraPipelineState.fallbackSimulation
+                  ? (_isTimedExercise
+                      ? 'Complete Plank'
+                      : '+1 Rep (Tap / Detected)')
+                  : (_isTimedExercise
+                      ? 'Complete Plank (Debug)'
+                      : 'Manual +1 Rep (Debug)'),
+              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+            ),
+          ),
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppColors.primary,
+            foregroundColor: Colors.white,
+            elevation: 0,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          ),
+        ),
+      ),
     );
   }
 
@@ -1107,383 +1662,90 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
     return Stack(
       key: const ValueKey('active_workout_view'),
       children: [
-        Column(
-          children: [
-            // TOP BAR: Navigation, Progress, Pause & Cancel
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-              decoration: const BoxDecoration(
-                color: AppColors.background,
-                border: Border(bottom: BorderSide(color: Color(0xFFEEF2F0))),
-              ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  IconButton(
-                    onPressed: _showExitOptionsDialog,
-                    icon: const Icon(Icons.arrow_back_rounded, color: AppColors.textMain, size: 24),
-                    tooltip: 'Back',
-                  ),
-                  Column(
-                    children: [
-                      Text(
-                        'Day ${widget.dayPlan.dayNumber} • ${widget.dayPlan.category}',
-                        style: const TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w800,
-                          color: AppColors.textMain,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        _totalSets > 1
-                            ? 'Set $_currentSet/$_totalSets • Exercise ${_currentExerciseIndex + 1} of ${_exercises.length}'
-                            : 'Exercise ${_currentExerciseIndex + 1} of ${_exercises.length}',
-                        style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: AppColors.textMuted,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(width: 48),
-                ],
-              ),
-            ),
-
-            // LIVE CAMERA / POSE TRACKING VIEWPORT (Clean Canvas Card)
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(18, 14, 18, 14),
-                child: Container(
-                  width: double.infinity,
-                  decoration: BoxDecoration(
-                    color: _cameraState == _CameraPipelineState.active
-                        ? const Color(0xFF0F172A)
-                        : Colors.white,
-                    borderRadius: BorderRadius.circular(24),
-                    border: Border.all(
-                      color: AppColors.border,
-                      width: 1.5,
+        LayoutBuilder(
+          builder: (context, constraints) {
+            if (_isLandscapeLayout(constraints)) {
+              final switchBtn = _buildSwitchCameraButton();
+              return Padding(
+                padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(
+                      flex: 13,
+                      child: _buildCameraViewport(showOverlayControls: false),
                     ),
-                  ),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(22.5),
-                    child: Stack(
-                      children: [
-                        if (_cameraState == _CameraPipelineState.active &&
-                            _cameraController != null &&
-                            _cameraController!.value.isInitialized)
-                          _buildLiveCameraFeed()
-                        else ...[
-                          // Fallback Simulation Canvas (headless tests / no camera)
-                          Center(
-                            child: Icon(
-                              _getExerciseIcon(_currentExerciseName),
-                              size: 160,
-                              color: const Color(0xFFF4F7F5),
-                            ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      flex: 9,
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(24),
+                          border: Border.all(
+                            color: AppColors.border,
+                            width: 1.5,
                           ),
-                          AnimatedBuilder(
-                            animation: _pulseController,
-                            builder: (context, child) {
-                              return CustomPaint(
-                                size: Size.infinite,
-                                painter: _PoseSkeletonPainter(
-                                  pulseFactor: _pulseController.value,
-                                  exerciseName: _currentExerciseName,
-                                ),
-                              );
-                            },
-                          ),
-                        ],
-
-                        // AI Tracker Status Pill (Top Left inside viewport)
-                        Positioned(
-                          top: 14,
-                          left: 14,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              GestureDetector(
-                                key: const Key('ai_tracker_debug_toggle'),
-                                onTap: _toggleDebugManualControls,
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                                  decoration: BoxDecoration(
-                                    color: _showDebugManualControls && kDebugMode
-                                        ? const Color(0xFFFEF3C7)
-                                        : const Color(0xFFE8F9F3),
-                                    borderRadius: BorderRadius.circular(20),
-                                    border: Border.all(
-                                      color: _showDebugManualControls && kDebugMode
-                                          ? const Color(0xFFF59E0B)
-                                          : const Color(0xFFBCEBDC),
-                                    ),
-                                  ),
-                                  child: Row(
+                        ),
+                        child: Column(
+                          children: [
+                            _buildSessionHeaderBar(compact: true),
+                            Expanded(
+                              child: Center(
+                                child: SingleChildScrollView(
+                                  padding: const EdgeInsets.all(12),
+                                  child: Column(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
-                                      Container(
-                                        width: 8,
-                                        height: 8,
-                                        decoration: BoxDecoration(
-                                          color: _showDebugManualControls && kDebugMode
-                                              ? const Color(0xFFD97706)
-                                              : AppColors.primary,
-                                          shape: BoxShape.circle,
-                                        ),
+                                      Row(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.spaceBetween,
+                                        children: [
+                                          _buildStopwatchPill(),
+                                          if (switchBtn != null) switchBtn,
+                                        ],
                                       ),
-                                      const SizedBox(width: 6),
-                                      Text(
-                                        _showDebugManualControls && kDebugMode
-                                            ? 'AI Pose Tracker Active (Debug)'
-                                            : 'AI Pose Tracker Active',
-                                        style: TextStyle(
-                                          color: _showDebugManualControls && kDebugMode
-                                              ? const Color(0xFFB45309)
-                                              : const Color(0xFF007A58),
-                                          fontSize: 11,
-                                          fontWeight: FontWeight.w700,
-                                        ),
+                                      const SizedBox(height: 10),
+                                      _buildExerciseCounterCard(
+                                        compact: true,
+                                        showPoseFeedback: true,
                                       ),
+                                      if (_shouldShowManualActionButton) ...[
+                                        const SizedBox(height: 10),
+                                        _buildManualActionButton(
+                                          padding: EdgeInsets.zero,
+                                        ),
+                                      ],
                                     ],
                                   ),
                                 ),
                               ),
-                              const SizedBox(height: 6),
-                              _buildCameraGuideBadge(_currentExerciseName, compact: true),
-                              if (_cameraState == _CameraPipelineState.active) ...[
-                                const SizedBox(height: 6),
-                                Container(
-                                  constraints: const BoxConstraints(maxWidth: 215),
-                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                                  decoration: BoxDecoration(
-                                    color: Colors.white.withValues(alpha: 0.9),
-                                    borderRadius: BorderRadius.circular(14),
-                                    border: Border.all(color: AppColors.border),
-                                  ),
-                                  child: Text(
-                                    _primaryAngle != null
-                                        ? '$_poseFeedback (${_primaryAngle!.round()}°)'
-                                        : _poseFeedback,
-                                    style: TextStyle(
-                                      color: _isHoldingPlankForm
-                                          ? const Color(0xFF007A58)
-                                          : AppColors.textMain,
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
-
-                        // Stopwatch Duration & Camera Switch (Top Right inside viewport)
-                        Positioned(
-                          top: 14,
-                          right: 14,
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              if (_cameraState == _CameraPipelineState.active &&
-                                  _cameras.length > 1) ...[
-                                GestureDetector(
-                                  key: const Key('switch_camera_btn'),
-                                  onTap: _switchCamera,
-                                  child: Container(
-                                    padding: const EdgeInsets.all(7),
-                                    decoration: BoxDecoration(
-                                      color: Colors.white.withValues(alpha: 0.92),
-                                      shape: BoxShape.circle,
-                                      border: Border.all(color: AppColors.border),
-                                    ),
-                                    child: const Icon(
-                                      Icons.cameraswitch_rounded,
-                                      color: AppColors.textMain,
-                                      size: 16,
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 6),
-                              ],
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                                decoration: BoxDecoration(
-                                  color: Colors.white.withValues(alpha: 0.92),
-                                  borderRadius: BorderRadius.circular(20),
-                                  border: Border.all(color: AppColors.border),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    const Icon(Icons.timer_outlined, color: AppColors.textMain, size: 14),
-                                    const SizedBox(width: 4),
-                                    Text(
-                                      _formatDuration(_totalElapsedSeconds),
-                                      style: const TextStyle(
-                                        color: AppColors.textMain,
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w700,
-                                        fontFeatures: [FontFeature.tabularFigures()],
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-
-                        // Center Exercise Name & Big Rep Counter Card
-                        Positioned(
-                          bottom: 16,
-                          left: 16,
-                          right: 16,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 16),
-                            decoration: BoxDecoration(
-                              color: _cameraState == _CameraPipelineState.active
-                                  ? Colors.white.withValues(alpha: 0.92)
-                                  : const Color(0xFFFAFCFB),
-                              borderRadius: BorderRadius.circular(18),
-                              border: Border.all(color: AppColors.border),
                             ),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  _currentExerciseName,
-                                  style: const TextStyle(
-                                    color: AppColors.textMain,
-                                    fontSize: 20,
-                                    fontWeight: FontWeight.w800,
-                                  ),
-                                ),
-                                const SizedBox(height: 6),
-                                if (_isTimedExercise) ...[
-                                  Row(
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    children: [
-                                      Text(
-                                        '${_timedSecondsRemaining}s',
-                                        style: TextStyle(
-                                          color: _cameraState == _CameraPipelineState.active &&
-                                                  !_isHoldingPlankForm
-                                              ? const Color(0xFFD97706)
-                                              : AppColors.primary,
-                                          fontSize: 36,
-                                          fontWeight: FontWeight.w900,
-                                        ),
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Text(
-                                        '/ ${_plankDurationSeconds}s remaining',
-                                        style: const TextStyle(
-                                          color: AppColors.textMuted,
-                                          fontSize: 14,
-                                          fontWeight: FontWeight.w600,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                  if (_cameraState == _CameraPipelineState.active) ...[
-                                    const SizedBox(height: 6),
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                                      decoration: BoxDecoration(
-                                        color: _isHoldingPlankForm
-                                            ? const Color(0xFFE8F9F3)
-                                            : const Color(0xFFFEF3C7),
-                                        borderRadius: BorderRadius.circular(14),
-                                      ),
-                                      child: Text(
-                                        _isHoldingPlankForm
-                                            ? 'HOLDING • Timer running'
-                                            : 'PAUSED • Hold valid plank form',
-                                        style: TextStyle(
-                                          color: _isHoldingPlankForm
-                                              ? const Color(0xFF007A58)
-                                              : const Color(0xFFB45309),
-                                          fontSize: 11,
-                                          fontWeight: FontWeight.w700,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ]
-                                else
-                                  Row(
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    children: [
-                                      Text(
-                                        '$_currentReps',
-                                        style: const TextStyle(
-                                          color: AppColors.primary,
-                                          fontSize: 40,
-                                          fontWeight: FontWeight.w900,
-                                        ),
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Text(
-                                        '/ $_targetReps Reps',
-                                        style: const TextStyle(
-                                          color: AppColors.textMuted,
-                                          fontSize: 16,
-                                          fontWeight: FontWeight.w700,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                              ],
-                            ),
-                          ),
+                          ],
                         ),
-                      ],
+                      ),
                     ),
+                  ],
+                ),
+              );
+            }
+
+            return Column(
+              children: [
+                _buildSessionHeaderBar(),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(18, 14, 18, 14),
+                    child: _buildCameraViewport(showOverlayControls: true),
                   ),
                 ),
-              ),
-            ),
-
-            // INTERACTIVE ACTION / FALLBACK BUTTON (Headless tests or explicit Debug toggle)
-            if (_shouldShowManualActionButton)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(18, 0, 18, 16),
-                child: SizedBox(
-                  width: double.infinity,
-                  height: 52,
-                  child: ElevatedButton.icon(
-                    onPressed: _incrementRep,
-                    icon: Icon(
-                      _isTimedExercise ? Icons.fast_forward_rounded : Icons.add_circle_outline_rounded,
-                      size: 20,
-                    ),
-                    label: Text(
-                      _cameraState == _CameraPipelineState.fallbackSimulation
-                          ? (_isTimedExercise
-                              ? 'Complete Plank'
-                              : '+1 Rep (Tap / Detected)')
-                          : (_isTimedExercise
-                              ? 'Complete Plank (Debug)'
-                              : 'Manual +1 Rep (Debug)'),
-                      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
-                    ),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.primary,
-                      foregroundColor: Colors.white,
-                      elevation: 0,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                    ),
-                  ),
-                ),
-              )
-            else
-              const SizedBox(height: 14),
-          ],
+                if (_shouldShowManualActionButton)
+                  _buildManualActionButton()
+                else
+                  const SizedBox(height: 14),
+              ],
+            );
+          },
         ),
 
         // UC-10: PAUSE OVERLAY (Modal Light Theme)
@@ -1495,11 +1757,15 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
   // UC-10: Reusable Pause Overlay Modal
   Widget _buildPauseOverlay() {
     return Container(
-      color: Colors.black.withOpacity(0.4),
+      color: Colors.black.withValues(alpha: 0.4),
       child: Center(
-        child: Container(
-          margin: const EdgeInsets.all(28),
-          padding: const EdgeInsets.all(24),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(20),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420),
+            child: Container(
+              margin: const EdgeInsets.all(8),
+              padding: const EdgeInsets.all(24),
           decoration: BoxDecoration(
             color: Colors.white,
             borderRadius: BorderRadius.circular(22),
@@ -1552,10 +1818,71 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
                 onPressed: _showExitOptionsDialog,
                 child: const Text('Quit or Do It Later', style: TextStyle(color: Color(0xFFEF4444), fontWeight: FontWeight.w700)),
               ),
-            ],
+                  ],
+                ),
+              ),
+            ),
           ),
         ),
-      ),
+    );
+  }
+
+  Widget _buildRestActionButtons() {
+    return Row(
+      children: [
+        Expanded(
+          child: SizedBox(
+            height: 50,
+            child: OutlinedButton(
+              onPressed: () {
+                HapticFeedback.selectionClick();
+                _addRestTime(20);
+              },
+              style: OutlinedButton.styleFrom(
+                foregroundColor: const Color(0xFF007A58),
+                backgroundColor: const Color(0xFFE8F9F3),
+                side: const BorderSide(color: Color(0xFFBCEBDC), width: 1.5),
+                elevation: 0,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16),
+                ),
+              ),
+              child: const Text(
+                '+20s',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w800,
+                  color: Color(0xFF007A58),
+                ),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 14),
+        Expanded(
+          child: SizedBox(
+            height: 50,
+            child: ElevatedButton(
+              onPressed: _skipRest,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.primary,
+                foregroundColor: Colors.white,
+                elevation: 0,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16),
+                ),
+              ),
+              child: const Text(
+                'Skip Rest',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 
@@ -1571,11 +1898,11 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
     return Stack(
       key: const ValueKey('rest_view'),
       children: [
-        Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final isLandscape = _isLandscapeLayout(constraints);
+            final restInfo = Column(
+              mainAxisSize: MainAxisSize.min,
               children: [
                 const Text(
                   'REST INTERVAL',
@@ -1586,52 +1913,31 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
                     color: AppColors.textMuted,
                   ),
                 ),
-                const SizedBox(height: 16),
-
-                // Circular Timer
-                Container(
-                  width: 120,
-                  height: 120,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: Colors.white,
-                    border: Border.all(color: AppColors.primary, width: 2.5),
-                  ),
-                  alignment: Alignment.center,
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Text(
-                        '$_restSecondsRemaining',
-                        style: const TextStyle(
-                          fontSize: 42,
-                          fontWeight: FontWeight.w900,
-                          color: AppColors.primary,
-                          height: 1.1,
-                        ),
-                      ),
-                      const Text(
-                        'SECONDS',
-                        style: TextStyle(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: 1.2,
-                          color: AppColors.textMuted,
-                        ),
-                      ),
-                    ],
-                  ),
+                SizedBox(height: isLandscape ? 12 : 16),
+                _buildCircleTimerBadge(
+                  seconds: _restSecondsRemaining,
+                  diameter: isLandscape ? 104 : 120,
+                  fontSize: isLandscape ? 36 : 42,
+                  subtitle: 'SECONDS',
                 ),
-
-                const SizedBox(height: 18),
+                SizedBox(height: isLandscape ? 12 : 18),
                 const Text(
                   'Next Up:',
-                  style: TextStyle(fontSize: 13, color: AppColors.textMuted, fontWeight: FontWeight.w600),
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: AppColors.textMuted,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
                 const SizedBox(height: 4),
                 Text(
                   nextExercise,
-                  style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: AppColors.textMain),
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.textMain,
+                  ),
                 ),
                 if (_totalSets > 1) ...[
                   const SizedBox(height: 4),
@@ -1648,85 +1954,59 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
                   const SizedBox(height: 8),
                   _buildCameraGuideBadge(nextExercise),
                 ],
-                const SizedBox(height: 12),
-
-                // Enlarged borderless Lottie animation
-                SizedBox(
-                  height: 200,
-                  child: lottieAsset != null
-                      ? Lottie.asset(
-                          lottieAsset,
-                          fit: BoxFit.contain,
-                          repeat: true,
-                          errorBuilder: (context, error, stackTrace) => Center(
-                            child: Icon(_getExerciseIcon(nextExercise), size: 56, color: AppColors.primary),
-                          ),
-                        )
-                      : Center(
-                          child: Icon(_getExerciseIcon(nextExercise), size: 56, color: AppColors.primary),
-                        ),
-                ),
-
-                const SizedBox(height: 24),
-
-                // Balanced Side-by-Side Action Buttons (Clean, equal width, no redundant icon)
-                Row(
-                  children: [
-                    // +20s Button (Left side, equal width, clean text, no duplicate icon)
-                    Expanded(
-                      child: SizedBox(
-                        height: 50,
-                        child: OutlinedButton(
-                          onPressed: () {
-                            HapticFeedback.selectionClick();
-                            _addRestTime(20);
-                          },
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: const Color(0xFF007A58),
-                            backgroundColor: const Color(0xFFE8F9F3),
-                            side: const BorderSide(color: Color(0xFFBCEBDC), width: 1.5),
-                            elevation: 0,
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                          ),
-                          child: const Text(
-                            '+20s',
-                            style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w800,
-                              color: Color(0xFF007A58),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 14),
-                    // Skip Rest Button (Right side, equal width, solid emerald, balanced)
-                    Expanded(
-                      child: SizedBox(
-                        height: 50,
-                        child: ElevatedButton(
-                          onPressed: _skipRest,
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: AppColors.primary,
-                            foregroundColor: Colors.white,
-                            elevation: 0,
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                          ),
-                          child: const Text(
-                            'Skip Rest',
-                            style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
               ],
-            ),
-          ),
+            );
+
+            final lottiePreview = _buildPhaseLottiePreview(
+              nextExercise,
+              lottieAsset,
+              height: isLandscape ? 155 : 200,
+            );
+            final actionButtons = _buildRestActionButtons();
+
+            return Center(
+              child: SingleChildScrollView(
+                padding: EdgeInsets.symmetric(
+                  horizontal: 24,
+                  vertical: isLandscape ? 12 : 16,
+                ),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: isLandscape ? 820 : 480,
+                  ),
+                  child: isLandscape
+                      ? Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            Expanded(child: restInfo),
+                            const SizedBox(width: 24),
+                            Expanded(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  lottiePreview,
+                                  const SizedBox(height: 16),
+                                  actionButtons,
+                                ],
+                              ),
+                            ),
+                          ],
+                        )
+                      : Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            restInfo,
+                            const SizedBox(height: 12),
+                            lottiePreview,
+                            const SizedBox(height: 24),
+                            actionButtons,
+                          ],
+                        ),
+                ),
+              ),
+            );
+          },
         ),
         if (_isPaused) _buildPauseOverlay(),
       ],
@@ -1737,106 +2017,138 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
   Widget _buildSummaryPhase() {
     return Center(
       key: const ValueKey('summary_view'),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 24),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            // Celebration Flame Badge
-            Container(
-              width: 90,
-              height: 90,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: const Color(0xFFFFF3ED),
-                border: Border.all(color: const Color(0xFFFFD7C2), width: 2),
-              ),
-              child: const Icon(Icons.local_fire_department_rounded, size: 52, color: AppColors.flameRed),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final isLandscape = _isLandscapeLayout(constraints);
+          return SingleChildScrollView(
+            padding: EdgeInsets.symmetric(
+              horizontal: 24,
+              vertical: isLandscape ? 14 : 20,
             ),
-            const SizedBox(height: 20),
-            const Text(
-              'Workout Completed!',
-              style: TextStyle(
-                fontSize: 24,
-                fontWeight: FontWeight.w900,
-                color: AppColors.textMain,
-                letterSpacing: -0.4,
-              ),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              'Great job, ${widget.userName}! Day ${widget.dayPlan.dayNumber} is officially done.',
-              textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 13, color: AppColors.textMuted),
-            ),
-
-            const SizedBox(height: 28),
-
-            // Performance Metrics Card (Without calorie estimation per user request)
-            Container(
-              padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 16),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: AppColors.border, width: 1.5),
-              ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceAround,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 520),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  _buildSummaryMetric(
-                    icon: Icons.timer_outlined,
-                    label: 'Total Time',
-                    value: _formatDuration(_totalElapsedSeconds),
+                  Container(
+                    width: isLandscape ? 72 : 90,
+                    height: isLandscape ? 72 : 90,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: const Color(0xFFFFF3ED),
+                      border: Border.all(
+                        color: const Color(0xFFFFD7C2),
+                        width: 2,
+                      ),
+                    ),
+                    child: Icon(
+                      Icons.local_fire_department_rounded,
+                      size: isLandscape ? 42 : 52,
+                      color: AppColors.flameRed,
+                    ),
                   ),
-                  Container(width: 1, height: 40, color: const Color(0xFFEEF2F0)),
-                  _buildSummaryMetric(
-                    icon: Icons.fitness_center_rounded,
-                    label: 'Exercises',
-                    value: '${_exercises.length * _totalSets}',
+                  SizedBox(height: isLandscape ? 12 : 20),
+                  const Text(
+                    'Workout Completed!',
+                    style: TextStyle(
+                      fontSize: 24,
+                      fontWeight: FontWeight.w900,
+                      color: AppColors.textMain,
+                      letterSpacing: -0.4,
+                    ),
                   ),
-                  Container(width: 1, height: 40, color: const Color(0xFFEEF2F0)),
-                  _buildSummaryMetric(
-                    icon: Icons.whatshot_rounded,
-                    label: 'Streak Status',
-                    value: '+1 Day',
-                    valueColor: AppColors.primary,
+                  const SizedBox(height: 6),
+                  Text(
+                    'Great job, ${widget.userName}! Day ${widget.dayPlan.dayNumber} is officially done.',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      color: AppColors.textMuted,
+                    ),
+                  ),
+                  SizedBox(height: isLandscape ? 18 : 28),
+                  Container(
+                    padding: EdgeInsets.symmetric(
+                      vertical: isLandscape ? 14 : 20,
+                      horizontal: 16,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(color: AppColors.border, width: 1.5),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceAround,
+                      children: [
+                        _buildSummaryMetric(
+                          icon: Icons.timer_outlined,
+                          label: 'Total Time',
+                          value: _formatDuration(_totalElapsedSeconds),
+                        ),
+                        Container(
+                          width: 1,
+                          height: 40,
+                          color: const Color(0xFFEEF2F0),
+                        ),
+                        _buildSummaryMetric(
+                          icon: Icons.fitness_center_rounded,
+                          label: 'Exercises',
+                          value: '${_exercises.length * _totalSets}',
+                        ),
+                        Container(
+                          width: 1,
+                          height: 40,
+                          color: const Color(0xFFEEF2F0),
+                        ),
+                        _buildSummaryMetric(
+                          icon: Icons.whatshot_rounded,
+                          label: 'Streak Status',
+                          value: '+1 Day',
+                          valueColor: AppColors.primary,
+                        ),
+                      ],
+                    ),
+                  ),
+                  SizedBox(height: isLandscape ? 20 : 32),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 52,
+                    child: ElevatedButton(
+                      onPressed: () {
+                        widget.onSessionCompleted?.call();
+                        Navigator.pop(
+                          context,
+                          WorkoutSessionResult(
+                            action: WorkoutSessionExitAction.completed,
+                            dayNumber: widget.dayPlan.dayNumber,
+                            durationSeconds: _totalElapsedSeconds,
+                            totalReps: _sessionTotalReps,
+                          ),
+                        );
+                      },
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.primary,
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                        elevation: 0,
+                      ),
+                      child: const Text(
+                        'Complete Workout',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
                   ),
                 ],
               ),
             ),
-
-            const SizedBox(height: 32),
-
-            SizedBox(
-              width: double.infinity,
-              height: 52,
-              child: ElevatedButton(
-                onPressed: () {
-                  widget.onSessionCompleted?.call();
-                  Navigator.pop(
-                    context,
-                    WorkoutSessionResult(
-                      action: WorkoutSessionExitAction.completed,
-                      dayNumber: widget.dayPlan.dayNumber,
-                      durationSeconds: _totalElapsedSeconds,
-                      totalReps: _sessionTotalReps,
-                    ),
-                  );
-                },
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.primary,
-                  foregroundColor: Colors.white,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                  elevation: 0,
-                ),
-                child: const Text(
-                  'Complete Workout',
-                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
-                ),
-              ),
-            ),
-          ],
-        ),
+          );
+        },
       ),
     );
   }
@@ -1930,26 +2242,27 @@ class _PoseSkeletonPainter extends CustomPainter {
       ..color = const Color(0xFF00A87A)
       ..style = PaintingStyle.fill;
 
+    final scale = (size.height / 320).clamp(0.65, 1.0);
     final cx = size.width / 2;
     final cy = size.height * 0.45;
 
     // Simulated skeletal landmarks
-    final head = Offset(cx, cy - 60);
-    final neck = Offset(cx, cy - 30);
-    final leftShoulder = Offset(cx - 40, cy - 20);
-    final rightShoulder = Offset(cx + 40, cy - 20);
-    final leftElbow = Offset(cx - 65, cy + 10);
-    final rightElbow = Offset(cx + 65, cy + 10);
-    final leftWrist = Offset(cx - 75, cy + 35);
-    final rightWrist = Offset(cx + 75, cy + 35);
+    final head = Offset(cx, cy - 60 * scale);
+    final neck = Offset(cx, cy - 30 * scale);
+    final leftShoulder = Offset(cx - 40 * scale, cy - 20 * scale);
+    final rightShoulder = Offset(cx + 40 * scale, cy - 20 * scale);
+    final leftElbow = Offset(cx - 65 * scale, cy + 10 * scale);
+    final rightElbow = Offset(cx + 65 * scale, cy + 10 * scale);
+    final leftWrist = Offset(cx - 75 * scale, cy + 35 * scale);
+    final rightWrist = Offset(cx + 75 * scale, cy + 35 * scale);
 
-    final midHip = Offset(cx, cy + 50);
-    final leftHip = Offset(cx - 28, cy + 50);
-    final rightHip = Offset(cx + 28, cy + 50);
-    final leftKnee = Offset(cx - 32, cy + 110);
-    final rightKnee = Offset(cx + 32, cy + 110);
-    final leftAnkle = Offset(cx - 35, cy + 160);
-    final rightAnkle = Offset(cx + 35, cy + 160);
+    final midHip = Offset(cx, cy + 50 * scale);
+    final leftHip = Offset(cx - 28 * scale, cy + 50 * scale);
+    final rightHip = Offset(cx + 28 * scale, cy + 50 * scale);
+    final leftKnee = Offset(cx - 32 * scale, cy + 110 * scale);
+    final rightKnee = Offset(cx + 32 * scale, cy + 110 * scale);
+    final leftAnkle = Offset(cx - 35 * scale, cy + 160 * scale);
+    final rightAnkle = Offset(cx + 35 * scale, cy + 160 * scale);
 
     // Draw torso & limbs
     canvas.drawLine(head, neck, paintLine);
