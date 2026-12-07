@@ -51,6 +51,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
   }
 
+  String? get _connectedEmail {
+    final passed = widget.userEmail?.trim();
+    if (passed != null && passed.isNotEmpty) return passed;
+    final firebaseEmail = FirebaseSyncService.instance.currentUser?.email?.trim();
+    if (firebaseEmail != null && firebaseEmail.isNotEmpty) {
+      return firebaseEmail;
+    }
+    return null;
+  }
+
   void _handleLogout(BuildContext context) {
     showDialog(
       context: context,
@@ -288,12 +298,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         ),
                       ),
                       const SizedBox(width: 6),
-                      const Text(
-                        'Google Account Connected',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: Color(0xFF6B7280),
+                      Flexible(
+                        child: Text(
+                          _connectedEmail ?? 'Google Account',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFF6B7280),
+                          ),
                         ),
                       ),
                     ],
@@ -540,9 +554,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              (widget.userEmail != null && widget.userEmail!.isNotEmpty)
-                                  ? widget.userEmail!
-                                  : 'Customize your workout display name',
+                              _connectedEmail ??
+                                  'Customize your workout display name',
                               style: const TextStyle(
                                 fontSize: 12,
                                 color: Color(0xFF6B7280),

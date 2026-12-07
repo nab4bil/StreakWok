@@ -136,8 +136,9 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Verify initial name displayed
+      // Verify initial name and connected email displayed
       expect(find.text('ambaroni'), findsOneWidget);
+      expect(find.text('ambaroni@gmail.com'), findsOneWidget);
       expect(find.byKey(const Key('edit_profile_name_btn')), findsOneWidget);
 
       // Tap edit button to open modal
@@ -146,7 +147,13 @@ void main() {
 
       // Verify modal elements matching initial profile name setup
       expect(find.text('Edit your name'), findsOneWidget);
-      expect(find.text('ambaroni@gmail.com'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(BottomSheet),
+          matching: find.text('ambaroni@gmail.com'),
+        ),
+        findsOneWidget,
+      );
       expect(find.text('Choose a display name for your profile, workout groups, and streaks.'), findsOneWidget);
       expect(find.byKey(const Key('edit_name_text_field')), findsOneWidget);
       expect(find.byKey(const Key('save_profile_name_btn')), findsOneWidget);
@@ -219,6 +226,21 @@ void main() {
 
       expect(find.text('Pro Active'), findsOneWidget);
       expect(find.text('10 Members Capacity'), findsOneWidget);
+    });
+
+    testWidgets('5b. ProfileScreen displays active Google email instead of generic connected label', (WidgetTester tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: ProfileScreen(
+            userName: 'Abbat',
+            userEmail: 'abbatpali@gmail.com',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('abbatpali@gmail.com'), findsOneWidget);
+      expect(find.text('Google Account Connected'), findsNothing);
     });
 
     testWidgets('6. Sign Out clears session keys (user_name, user_email, user_id, firebase_uid) in SharedPreferences', (WidgetTester tester) async {
