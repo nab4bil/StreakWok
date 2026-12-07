@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../../../core/navigation/slide_page_route.dart';
 import '../../../core/services/firebase_sync_service.dart';
 import '../../auth/presentation/login_screen.dart';
 import 'upgrade_pro_sheet.dart';
@@ -50,6 +51,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
   }
 
+  String? get _connectedEmail {
+    final passed = widget.userEmail?.trim();
+    if (passed != null && passed.isNotEmpty) return passed;
+    final firebaseEmail = FirebaseSyncService.instance.currentUser?.email?.trim();
+    if (firebaseEmail != null && firebaseEmail.isNotEmpty) {
+      return firebaseEmail;
+    }
+    return null;
+  }
+
   void _handleLogout(BuildContext context) {
     showDialog(
       context: context,
@@ -92,7 +103,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
               if (!mounted) return;
               Navigator.pushAndRemoveUntil(
                 this.context,
-                MaterialPageRoute(builder: (context) => const LoginScreen()),
+                SlidePageRoute(
+                  builder: (context) => const LoginScreen(),
+                  slideFromLeft: true,
+                ),
                 (route) => false,
               );
             },
@@ -284,12 +298,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         ),
                       ),
                       const SizedBox(width: 6),
-                      const Text(
-                        'Google Account Connected',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: Color(0xFF6B7280),
+                      Flexible(
+                        child: Text(
+                          _connectedEmail ?? 'Google Account',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFF6B7280),
+                          ),
                         ),
                       ),
                     ],
@@ -536,9 +554,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              (widget.userEmail != null && widget.userEmail!.isNotEmpty)
-                                  ? widget.userEmail!
-                                  : 'Customize your workout display name',
+                              _connectedEmail ??
+                                  'Customize your workout display name',
                               style: const TextStyle(
                                 fontSize: 12,
                                 color: Color(0xFF6B7280),

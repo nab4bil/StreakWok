@@ -98,23 +98,27 @@ void main() {
           await tester.tap(repBtn);
           await tester.pump();
         }
+        await tester.pump(const Duration(milliseconds: 350));
         // Rest 45s before Plank in same set
         expect(find.text('REST INTERVAL'), findsOneWidget);
         expect(find.text('45'), findsOneWidget);
         expect(find.text('Set $setIndex of 3'), findsOneWidget);
         await tester.tap(find.text('Skip Rest'));
         await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
 
         expect(find.text('Set $setIndex/3 • Exercise 2 of 2'), findsOneWidget);
         expect(find.text('/ 20s remaining'), findsOneWidget);
         await tester.tap(find.text('Complete Plank'));
         await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
 
         if (setIndex < 3) {
           expect(find.text('REST INTERVAL'), findsOneWidget);
           expect(find.text('Set ${setIndex + 1} of 3'), findsOneWidget);
           await tester.tap(find.text('Skip Rest'));
           await tester.pump();
+          await tester.pump(const Duration(milliseconds: 350));
         }
       }
 

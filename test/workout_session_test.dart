@@ -1,3 +1,4 @@
+import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:streakwok/features/dashboard/domain/workout_plan_model.dart';
@@ -185,6 +186,7 @@ void main() {
       await tester.tap(repButton);
       await tester.pump();
     }
+    await tester.pump(const Duration(milliseconds: 350));
 
     // Now should enter Rest Phase (20s)
     expect(find.text('REST INTERVAL'), findsOneWidget);
@@ -200,6 +202,7 @@ void main() {
     // Skip rest
     await tester.tap(find.text('Skip Rest'));
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
 
     // Now in Plank exercise
     expect(find.text('Exercise 2 of 2'), findsOneWidget);
@@ -208,6 +211,7 @@ void main() {
     // Complete Plank
     await tester.tap(find.text('Complete Plank'));
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
 
     // Now in Summary Phase
     expect(find.text('Workout Completed!'), findsOneWidget);
@@ -268,5 +272,52 @@ void main() {
     expect(poppedResult!.action, WorkoutSessionExitAction.doItLater);
     expect(poppedResult!.durationSeconds, greaterThanOrEqualTo(42));
     expect(poppedResult!.totalReps, 10);
+  });
+
+  test('selectPrimaryCameras filters multi-lens devices to 1 front and 1 back', () {
+    const rawCameras = [
+      CameraDescription(
+        name: '0',
+        lensDirection: CameraLensDirection.back,
+        sensorOrientation: 90,
+      ),
+      CameraDescription(
+        name: '1',
+        lensDirection: CameraLensDirection.front,
+        sensorOrientation: 270,
+      ),
+      CameraDescription(
+        name: '2',
+        lensDirection: CameraLensDirection.back,
+        sensorOrientation: 90,
+      ),
+      CameraDescription(
+        name: '3',
+        lensDirection: CameraLensDirection.external,
+        sensorOrientation: 0,
+      ),
+    ];
+
+    final selected = WorkoutSessionScreen.selectPrimaryCameras(rawCameras);
+    expect(selected.length, 2);
+    expect(selected[0].name, '1');
+    expect(selected[0].lensDirection, CameraLensDirection.front);
+    expect(selected[1].name, '0');
+    expect(selected[1].lensDirection, CameraLensDirection.back);
+
+    final backOnly = WorkoutSessionScreen.selectPrimaryCameras([
+      rawCameras[0],
+      rawCameras[2],
+    ]);
+    expect(backOnly.length, 1);
+    expect(backOnly.first.name, '0');
+
+    final externalOnly = WorkoutSessionScreen.selectPrimaryCameras([
+      rawCameras[3],
+    ]);
+    expect(externalOnly.length, 1);
+    expect(externalOnly.first.name, '3');
+
+    expect(WorkoutSessionScreen.selectPrimaryCameras(const []), isEmpty);
   });
 }

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../../core/constants/app_colors.dart';
+import '../../../core/navigation/slide_page_route.dart';
 import '../../../core/services/firebase_sync_service.dart';
 import '../../../core/services/user_progress_service.dart';
 import '../../dashboard/domain/workout_plan_model.dart';
@@ -124,7 +125,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
         Navigator.pushReplacement(
           context,
-          MaterialPageRoute(
+          SlidePageRoute(
             builder: (context) => MainNavigationScreen(
               userName: existingUsername!,
               userEmail: chosenEmail,
@@ -590,7 +591,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                 if (!mounted) return;
                                 Navigator.pushReplacement(
                                   this.context,
-                                  MaterialPageRoute(
+                                  SlidePageRoute(
                                     builder: (context) => MainNavigationScreen(
                                       userName: sanitizedName,
                                       userEmail: googleUser.email,
@@ -631,151 +632,221 @@ class _LoginScreenState extends State<LoginScreen> {
     return Scaffold(
       backgroundColor: Colors.white,
       body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
-          child: Column(
-            children: [
-              const Spacer(flex: 1),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final isLandscape =
+                constraints.maxWidth > constraints.maxHeight &&
+                constraints.maxWidth >= 560;
+            final logoSize = isLandscape ? 112.0 : 140.0;
+            final flameSize = isLandscape ? 60.0 : 74.0;
 
-              // Logo Mascot Container (Identik 1:1 dengan login_screen.html 140x140)
-              Container(
-                width: 140,
-                height: 140,
-                decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    colors: [Color(0xFF00D09E), Color(0xFF009E74)],
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                  ),
-                  borderRadius: BorderRadius.circular(36),
-                  boxShadow: [
-                    BoxShadow(
-                      color: const Color(0xFF00D09E).withOpacity(0.3),
-                      blurRadius: 20,
-                      offset: const Offset(0, 10),
+            final brandSection = Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                // Logo Mascot Container (Identik 1:1 dengan login_screen.html 140x140)
+                Container(
+                  width: logoSize,
+                  height: logoSize,
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(
+                      colors: [Color(0xFF00D09E), Color(0xFF009E74)],
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
                     ),
-                  ],
-                ),
-                child: Center(
-                  child: SizedBox(
-                    width: 74,
-                    height: 74,
-                    child: CustomPaint(
-                      painter: _MascotFlamePainter(),
-                    ),
+                    borderRadius: BorderRadius.circular(isLandscape ? 28 : 36),
+                    boxShadow: [
+                      BoxShadow(
+                        color: const Color(0xFF00D09E).withOpacity(0.3),
+                        blurRadius: 20,
+                        offset: const Offset(0, 10),
+                      ),
+                    ],
                   ),
-                ),
-              ),
-
-              const SizedBox(height: 28),
-
-              // Brand Title & Subtitle (Identik 1:1 dengan login_screen.html)
-              RichText(
-                textAlign: TextAlign.center,
-                text: const TextSpan(
-                  style: TextStyle(
-                    fontSize: 34,
-                    fontWeight: FontWeight.w800,
-                    color: Color(0xFF1A1D1E),
-                    letterSpacing: -0.5,
-                  ),
-                  children: [
-                    TextSpan(text: 'Streak'),
-                    TextSpan(
-                      text: 'Wok',
-                      style: TextStyle(color: Color(0xFF00D09E)),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 12),
-              const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 16),
-                child: Text(
-                  'Build consistent workout habits with your group. Don\'t let your streak flame die!',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 14,
-                    color: Color(0xFF6C7278),
-                    height: 1.5,
-                  ),
-                ),
-              ),
-
-              const SizedBox(height: 28),
-
-              // Feature Highlights (Identik 1:1 dengan login_screen.html)
-              _buildFeatureItem(
-                icon: Icons.camera_alt_outlined,
-                text: 'Real-Time Camera Validation',
-              ),
-              const SizedBox(height: 10),
-              _buildFeatureItem(
-                icon: Icons.group_outlined,
-                text: 'Group Workout Streak',
-              ),
-
-              const Spacer(flex: 2),
-
-              // Bottom Action Area: Google Sign-in Button
-              _isLoading
-                  ? const Center(
-                      child: CircularProgressIndicator(color: AppColors.primary),
-                    )
-                  : SizedBox(
-                      width: double.infinity,
-                      height: 56,
-                      child: OutlinedButton(
-                        onPressed: _onGoogleSignInTapped,
-                        style: OutlinedButton.styleFrom(
-                          side: const BorderSide(color: Color(0xFFE2E8F0), width: 1.5),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(16),
-                          ),
-                          backgroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(horizontal: 16),
-                        ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            // Official Google G Logo SVG Custom Painted
-                            SizedBox(
-                              width: 22,
-                              height: 22,
-                              child: CustomPaint(painter: _GoogleLogoPainter()),
-                            ),
-                            const SizedBox(width: 12),
-                            const Text(
-                              'Continue with Google',
-                              style: TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w600,
-                                color: Color(0xFF1A1D1E),
-                              ),
-                            ),
-                          ],
-                        ),
+                  child: Center(
+                    child: SizedBox(
+                      width: flameSize,
+                      height: flameSize,
+                      child: CustomPaint(
+                        painter: _MascotFlamePainter(),
                       ),
                     ),
-
-              const SizedBox(height: 16),
-
-              // Terms of Service & Privacy Policy
-              const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 12),
-                child: Text(
-                  'By continuing, you agree to StreakWok\'s Terms of Service and Privacy Policy.',
+                  ),
+                ),
+                SizedBox(height: isLandscape ? 18 : 28),
+                // Brand Title & Subtitle (Identik 1:1 dengan login_screen.html)
+                RichText(
                   textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: Color(0xFF8C949D),
-                    height: 1.4,
+                  text: TextSpan(
+                    style: TextStyle(
+                      fontSize: isLandscape ? 30 : 34,
+                      fontWeight: FontWeight.w800,
+                      color: const Color(0xFF1A1D1E),
+                      letterSpacing: -0.5,
+                    ),
+                    children: const [
+                      TextSpan(text: 'Streak'),
+                      TextSpan(
+                        text: 'Wok',
+                        style: TextStyle(color: Color(0xFF00D09E)),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+                const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 16),
+                  child: Text(
+                    'Build consistent workout habits with your group. Don\'t let your streak flame die!',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 14,
+                      color: Color(0xFF6C7278),
+                      height: 1.5,
+                    ),
+                  ),
+                ),
+              ],
+            );
+
+            final featuresAndAuth = Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                // Feature Highlights (Identik 1:1 dengan login_screen.html)
+                _buildFeatureItem(
+                  icon: Icons.camera_alt_outlined,
+                  text: 'Real-Time Camera Validation',
+                ),
+                const SizedBox(height: 10),
+                _buildFeatureItem(
+                  icon: Icons.group_outlined,
+                  text: 'Group Workout Streak',
+                ),
+              ],
+            );
+
+            final authButton = _isLoading
+                ? const Center(
+                    child: CircularProgressIndicator(color: AppColors.primary),
+                  )
+                : SizedBox(
+                    width: double.infinity,
+                    height: 56,
+                    child: OutlinedButton(
+                      onPressed: _onGoogleSignInTapped,
+                      style: OutlinedButton.styleFrom(
+                        side: const BorderSide(
+                          color: Color(0xFFE2E8F0),
+                          width: 1.5,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                        backgroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          // Official Google G Logo SVG Custom Painted
+                          SizedBox(
+                            width: 22,
+                            height: 22,
+                            child: CustomPaint(painter: _GoogleLogoPainter()),
+                          ),
+                          const SizedBox(width: 12),
+                          const Flexible(
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                'Continue with Google',
+                                maxLines: 1,
+                                style: TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w600,
+                                  color: Color(0xFF1A1D1E),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+
+            const termsNotice = Padding(
+              padding: EdgeInsets.symmetric(horizontal: 12),
+              child: Text(
+                'By continuing, you agree to StreakWok\'s Terms of Service and Privacy Policy.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 11,
+                  color: Color(0xFF8C949D),
+                  height: 1.4,
+                ),
+              ),
+            );
+
+            if (isLandscape) {
+              return Center(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 28,
+                    vertical: 16,
+                  ),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 820),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        Expanded(flex: 5, child: brandSection),
+                        const SizedBox(width: 28),
+                        Expanded(
+                          flex: 6,
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              featuresAndAuth,
+                              const SizedBox(height: 20),
+                              authButton,
+                              const SizedBox(height: 12),
+                              termsNotice,
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            }
+
+            return SingleChildScrollView(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minHeight: constraints.maxHeight),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 24,
+                    vertical: 20,
+                  ),
+                  child: IntrinsicHeight(
+                    child: Column(
+                      children: [
+                        const Spacer(flex: 1),
+                        brandSection,
+                        const SizedBox(height: 28),
+                        featuresAndAuth,
+                        const Spacer(flex: 2),
+                        authButton,
+                        const SizedBox(height: 16),
+                        termsNotice,
+                        const SizedBox(height: 12),
+                      ],
+                    ),
                   ),
                 ),
               ),
-              const SizedBox(height: 12),
-            ],
-          ),
+            );
+          },
         ),
       ),
     );
@@ -787,7 +858,6 @@ class _LoginScreenState extends State<LoginScreen> {
       decoration: BoxDecoration(
         color: const Color(0xFFF8FAF9),
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0xFFEAEFEA), width: 1.5),
       ),
       child: Row(
         children: [
@@ -801,12 +871,16 @@ class _LoginScreenState extends State<LoginScreen> {
             child: Icon(icon, size: 16, color: Colors.white),
           ),
           const SizedBox(width: 12),
-          Text(
-            text,
-            style: const TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w500,
-              color: Color(0xFF33383F),
+          Expanded(
+            child: Text(
+              text,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w500,
+                color: Color(0xFF33383F),
+              ),
             ),
           ),
         ],

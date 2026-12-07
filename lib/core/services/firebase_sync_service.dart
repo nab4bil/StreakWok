@@ -459,7 +459,6 @@ class FirebaseSyncService {
           return CloudGroupActionResult(
             success: false,
             errorMessage: 'Grup dengan kode $code tidak ditemukan.',
-            fallbackAllowed: kDebugMode && code == 'WOK-882',
           );
         }
 

@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:math';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../../core/constants/app_colors.dart';
@@ -30,6 +29,7 @@ class MainNavigationScreen extends StatefulWidget {
 
 class _MainNavigationScreenState extends State<MainNavigationScreen> {
   int _currentIndex = 0;
+  int? _programmaticTargetTab;
   late final PageController _pageController;
 
   late UserAccountProgress _userProgress;
@@ -68,8 +68,28 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   }
 
   void _navigateToTab(int index) {
-    if (_currentIndex == index) return;
-    setState(() => _currentIndex = index);
+    if (_currentIndex == index &&
+        (!_pageController.hasClients ||
+            _pageController.page?.round() == index)) {
+      return;
+    }
+    setState(() {
+      _currentIndex = index;
+      _programmaticTargetTab = index;
+    });
+    if (_pageController.hasClients) {
+      _pageController
+          .animateToPage(
+            index,
+            duration: const Duration(milliseconds: 280),
+            curve: Curves.easeOutCubic,
+          )
+          .whenComplete(() {
+        if (mounted && _programmaticTargetTab == index) {
+          _programmaticTargetTab = null;
+        }
+      });
+    }
   }
 
   Future<void> _loadUserProgress() async {
@@ -504,13 +524,6 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     }
   }
 
-  void _onToggleGroupDemo() async {
-    final updated = _userProgress.copyWith(
-      hasGroup: !_userProgress.hasGroup,
-    );
-    await _updateUserProgress(updated);
-  }
-
   // MODAL 1: JOIN GROUP MODAL (Identik 1:1 dengan dashboard_screen.html #joinGroupModal)
   void _showJoinGroupModal(BuildContext context) {
     if (_userProgress.hasGroup) {
@@ -523,7 +536,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       return;
     }
 
-    final codeController = TextEditingController(text: 'WOK-882');
+    final codeController = TextEditingController();
     String? errorText;
 
     showModalBottomSheet(
@@ -619,7 +632,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
                       color: Color(0xFF1A1D1E),
                     ),
                     decoration: InputDecoration(
-                      hintText: 'WOK-882',
+                      hintText: 'e.g. WOK-123',
                       errorText: errorText,
                       filled: true,
                       fillColor: const Color(0xFFFAFCFB),
@@ -634,45 +647,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
                       ),
                     ),
                   ),
-                  const SizedBox(height: 12),
-
-                  if (kDebugMode) ...[
-                    // Quick simulation presets (debug/demo only)
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        children: [
-                          const Text(
-                            'Presets: ',
-                            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF8C949D)),
-                          ),
-                          const SizedBox(width: 4),
-                          _buildPresetPill('WOK-882 (Valid)', () {
-                            setModalState(() {
-                              codeController.text = 'WOK-882';
-                              errorText = null;
-                            });
-                          }),
-                          const SizedBox(width: 4),
-                          _buildPresetPill('FULL99 (Full)', () {
-                            setModalState(() {
-                              codeController.text = 'FULL99';
-                              errorText = null;
-                            });
-                          }),
-                          const SizedBox(width: 4),
-                          _buildPresetPill('WAIT07 (Cooldown)', () {
-                            setModalState(() {
-                              codeController.text = 'WAIT07';
-                              errorText = null;
-                            });
-                          }),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 18),
-                  ] else
-                    const SizedBox(height: 12),
+                  const SizedBox(height: 16),
 
                   // Submit Button
                   SizedBox(
@@ -687,9 +662,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
                         }
                         if (!context.mounted) return;
                         Navigator.pop(context);
-                        if (_pageController.hasClients) {
-                          _pageController.jumpToPage(1);
-                        }
+                        _navigateToTab(1);
                         ScaffoldMessenger.of(context).showSnackBar(
                           SnackBar(
                             content: const Text('Successfully joined group streak'),
@@ -730,7 +703,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       return;
     }
 
-    final nameController = TextEditingController(text: 'gerup ketat');
+    final nameController = TextEditingController();
     String selectedDifficulty = _userProgress.workoutDifficulty;
     final int maxCap = _userProgress.isPro ? 10 : 4;
     int capacity = 2;
@@ -828,7 +801,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
                       color: Color(0xFF1A1D1E),
                     ),
                     decoration: InputDecoration(
-                      hintText: 'e.g. gerup ketat',
+                      hintText: 'e.g. Morning Squad',
                       errorText: errorText,
                       filled: true,
                       fillColor: const Color(0xFFFAFCFB),
@@ -956,9 +929,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
 
                         if (!context.mounted) return;
                         Navigator.pop(context);
-                        if (_pageController.hasClients) {
-                          _pageController.jumpToPage(1);
-                        }
+                        _navigateToTab(1);
                         ScaffoldMessenger.of(context).showSnackBar(
                           SnackBar(
                             content: Text('Group "$gName" created! Invite code: ${_userProgress.inviteCode}'),
@@ -1039,24 +1010,6 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     );
   }
 
-  Widget _buildPresetPill(String label, VoidCallback onTap) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-        decoration: BoxDecoration(
-          color: const Color(0xFFF1F5F3),
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: const Color(0xFFDCE7E1)),
-        ),
-        child: Text(
-          label,
-          style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Color(0xFF4B5563)),
-        ),
-      ),
-    );
-  }
-
   Future<String?> _joinGroupByCode(String rawCode) async {
     if (_userProgress.hasGroup) {
       return 'Anda sudah memiliki grup workout';
@@ -1096,9 +1049,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         );
         await _updateUserProgress(updated);
         if (!mounted) return null;
-        setState(() {
-          _currentIndex = 1;
-        });
+        _navigateToTab(1);
         return null;
       }
       if (!res.fallbackAllowed) {
@@ -1121,9 +1072,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       );
       await _updateUserProgress(updated);
       if (!mounted) return null;
-      setState(() {
-        _currentIndex = 1;
-      });
+      _navigateToTab(1);
       return null;
     }
 
@@ -1175,9 +1124,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         await _updateUserProgress(updated);
         await _onCloudGroupSnapshot(res.group!, uid);
         if (!mounted) return null;
-        setState(() {
-          _currentIndex = 1;
-        });
+        _navigateToTab(1);
         return null;
       }
       if (!res.fallbackAllowed) {
@@ -1204,9 +1151,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     );
     await _updateUserProgress(updated);
     if (!mounted) return null;
-    setState(() {
-      _currentIndex = 1;
-    });
+    _navigateToTab(1);
     return null;
   }
 
@@ -1392,7 +1337,6 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         onViewGroup: _switchToGroupTab,
         onJoinGroupTap: () => _showJoinGroupModal(context),
         onCreateGroupTap: () => _showCreateGroupModal(context),
-        onToggleGroupState: _onToggleGroupDemo,
         onWorkoutCompletedSession: _onWorkoutCompletedSession,
         onRecordWorkoutSession: _recordCompletedWorkoutSession,
         onSoloDifficultyChanged: _handleDifficultyChanged,
@@ -1460,9 +1404,22 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     ];
 
     return Scaffold(
-      body: IndexedStack(
-        index: _currentIndex,
-        children: screens,
+      body: PageView(
+        controller: _pageController,
+        onPageChanged: (index) {
+          if (_programmaticTargetTab != null) {
+            if (index == _programmaticTargetTab) {
+              _programmaticTargetTab = null;
+            }
+            return;
+          }
+          if (_currentIndex != index) {
+            setState(() => _currentIndex = index);
+          }
+        },
+        children: screens
+            .map((screen) => _KeepAliveWrapper(child: screen))
+            .toList(),
       ),
       // Bottom Navigation Bar Responsif (Bebas Overflow di Semua Layar & Identik dengan bottom-nav HTML)
       bottomNavigationBar: Container(
@@ -1528,7 +1485,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
 /// Helper wrapper to retain page state and scroll positions during PageView transitions.
 class _KeepAliveWrapper extends StatefulWidget {
   final Widget child;
-  const _KeepAliveWrapper({super.key, required this.child});
+  const _KeepAliveWrapper({required this.child});
 
   @override
   State<_KeepAliveWrapper> createState() => _KeepAliveWrapperState();
