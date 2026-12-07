@@ -1767,7 +1767,7 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
                   _buildSummaryMetric(
                     icon: Icons.fitness_center_rounded,
                     label: 'Exercises',
-                    value: '${_exercises.length * _totalSets}/${_exercises.length * _totalSets}',
+                    value: '${_exercises.length * _totalSets}',
                   ),
                   Container(width: 1, height: 40, color: const Color(0xFFEEF2F0)),
                   _buildSummaryMetric(

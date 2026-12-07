@@ -139,9 +139,7 @@ class UserAccountProgress {
         lastCompletedDate != null && lastCompletedDate != todayKey;
     final int effectiveDay = hasGroup
         ? computeEffectiveActiveDay(now: now)
-        : ((isUserCompleted && calendarDayChanged)
-            ? (currentActiveDay.clamp(1, 30) + 1).clamp(1, 30)
-            : currentActiveDay.clamp(1, 30));
+        : currentActiveDay.clamp(1, 30);
     final bool dayAdvanced = effectiveDay > currentActiveDay;
     final bool monthChanged =
         lastQuotaResetMonth != null && lastQuotaResetMonth != currentMonth;

@@ -9,6 +9,7 @@ import '../../workout_session/presentation/workout_session_screen.dart';
 class DashboardScreen extends StatefulWidget {
   final String userName;
   final bool isUserCompleted;
+  final bool? isCurrentDayCompleted;
   final bool hasGroup;
   final String groupName;
   final bool isLeader;
@@ -32,6 +33,7 @@ class DashboardScreen extends StatefulWidget {
     super.key,
     required this.userName,
     required this.isUserCompleted,
+    this.isCurrentDayCompleted,
     this.hasGroup = false,
     this.groupName = 'gerup ketat',
     this.isLeader = false,
@@ -80,6 +82,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   double get _initialOffset =>
       _itemTops[(widget.currentActiveDay - 1).clamp(0, 29)];
+
+  bool get _isActiveDayDone =>
+      widget.isCurrentDayCompleted ??
+      (widget.onRecordWorkoutSession == null && widget.isUserCompleted);
 
   static double get _totalTimelineHeight =>
       _itemTops.last + _cardHeight + 40.0;
@@ -133,7 +139,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         ? WorkoutPlanRepository.plan30Days[activeIndex]
         : null;
 
-    if (widget.isUserCompleted && widget.onAdvanceDay != null) {
+    if (_isActiveDayDone && widget.onAdvanceDay != null) {
       _showWorkoutOptionsDialog();
     } else if (plan != null && plan.isRestDay) {
       _showRestDayDialog(plan);
@@ -394,13 +400,19 @@ class _DashboardScreenState extends State<DashboardScreen> {
           style: const TextStyle(fontSize: 14, color: Color(0xFF4B5563)),
         ),
         actions: [
-          TextButton(
-            onPressed: () {
-              Navigator.pop(context);
-              widget.onToggleWorkout(); // toggle back to Undone
-            },
-            child: const Text('Mark as Undone', style: TextStyle(color: Color(0xFF6B7280))),
-          ),
+          if (widget.onRecordWorkoutSession == null)
+            TextButton(
+              onPressed: () {
+                Navigator.pop(context);
+                widget.onToggleWorkout(); // toggle back to Undone
+              },
+              child: const Text('Mark as Undone', style: TextStyle(color: Color(0xFF6B7280))),
+            )
+          else
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Close', style: TextStyle(color: Color(0xFF6B7280))),
+            ),
           if (widget.currentActiveDay < 30)
             ElevatedButton(
               onPressed: () {
@@ -521,21 +533,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           color: Colors.transparent,
                           child: InkWell(
                             key: const Key('solo_difficulty_settings_btn'),
-                            borderRadius: BorderRadius.circular(14),
+                            customBorder: const CircleBorder(),
                             onTap: _showSoloDifficultySheet,
-                            child: Container(
-                              width: 38,
-                              height: 38,
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFF1F5F3),
-                                borderRadius: BorderRadius.circular(14),
-                                border: Border.all(
-                                  color: const Color(0xFFDCE7E1),
-                                ),
-                              ),
-                              child: const Icon(
-                                Icons.settings_rounded,
-                                size: 20,
+                            child: const Padding(
+                              padding: EdgeInsets.all(6),
+                              child: Icon(
+                                Icons.settings_outlined,
+                                size: 24,
                                 color: Color(0xFF1A1D1E),
                               ),
                             ),
@@ -950,7 +954,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
     Widget node;
     if (plan.dayNumber == activeDay) {
-      node = widget.isUserCompleted ? _buildCompletedNode() : _buildActiveNode();
+      node = _isActiveDayDone ? _buildCompletedNode() : _buildActiveNode();
     } else if (plan.isRestDay) {
       node = plan.dayNumber < activeDay ? _buildPastRestNode() : _buildDefaultNode();
     } else if (plan.dayNumber < activeDay) {
@@ -1149,8 +1153,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
   // Desain Solid Emerald Green (#00D09E) tegas sesuai palet utama dokumen
   // Ukuran identik dengan kartu lainnya (tinggi seimbang), tombol START/DONE di sisi kanan
   Widget _buildActiveDayCard(WorkoutDayPlan plan) {
-    final isDone = widget.isUserCompleted;
-    final isPaused = !isDone && _pausedDayNumber == plan.dayNumber;
+    final bool isDone = _isActiveDayDone;
+    final bool isPaused = !isDone && _pausedDayNumber == plan.dayNumber;
 
     return Container(
       padding: const EdgeInsets.all(18),

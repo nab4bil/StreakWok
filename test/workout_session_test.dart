@@ -211,7 +211,8 @@ void main() {
 
     // Now in Summary Phase
     expect(find.text('Workout Completed!'), findsOneWidget);
-    expect(find.text('2/2'), findsOneWidget);
+    expect(find.text('2'), findsOneWidget);
+    expect(find.text('2/2'), findsNothing);
     expect(find.text('+1 Day'), findsOneWidget);
     expect(find.text('Complete Workout'), findsOneWidget);
 

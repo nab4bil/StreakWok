@@ -355,12 +355,17 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   ) async {
     final todayKey = UserAccountProgress.dateKeyFor(DateTime.now());
     final currentPersonal = _effectivePersonalStreak;
-    final newPersonalStreak = _userProgress.lastCompletedDate == todayKey
+    final bool alreadyCompletedToday =
+        _userProgress.isUserCompleted || _userProgress.lastCompletedDate == todayKey;
+    final newPersonalStreak = alreadyCompletedToday
         ? (currentPersonal > 0 ? currentPersonal : 1)
         : currentPersonal + 1;
-    final newGroupOrActiveStreak = _userProgress.isUserCompleted
+    final newGroupOrActiveStreak = alreadyCompletedToday
         ? _userProgress.streakDays
         : (_userProgress.hasGroup ? _userProgress.streakDays : newPersonalStreak);
+    final int nextActiveDay = plan.dayNumber >= _userProgress.currentActiveDay
+        ? (plan.dayNumber < 30 ? plan.dayNumber + 1 : 30)
+        : _userProgress.currentActiveDay;
 
     final entry = WorkoutHistoryEntry(
       dayNumber: plan.dayNumber,
@@ -373,6 +378,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     );
 
     final updated = _userProgress.copyWith(
+      currentActiveDay: nextActiveDay,
       isUserCompleted: true,
       streakDays: newGroupOrActiveStreak,
       personalStreakDays: newPersonalStreak,
@@ -388,7 +394,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         uid: uid,
         userName: _activeUserName,
         isCompletedToday: true,
-        currentActiveDay: updated.currentActiveDay,
+        currentActiveDay: nextActiveDay,
       );
     }
   }
@@ -1249,6 +1255,8 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         currentActiveDay: _userProgress.currentActiveDay,
         streakDays: _userProgress.streakDays,
         isUserCompleted: _userProgress.isUserCompleted,
+        isCurrentDayCompleted: _userProgress.currentActiveDay >= 30 &&
+            _userProgress.workoutHistory.any((e) => e.dayNumber == 30),
         hasGroup: _userProgress.hasGroup,
         groupName: _userProgress.groupName,
         isLeader: _userProgress.isLeader,
@@ -1289,7 +1297,6 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         onUpgradePro: _handleUpgradePro,
         onRestoreQuotaChanged: _handleRestoreQuotaChanged,
         onDifficultyChanged: _handleDifficultyChanged,
-        onBackPressed: () => _navigateToTab(0),
         onHistoryTap: () => _navigateToTab(2),
         onJoinGroupAsync: _handleJoinGroupFromScreenAsync,
         onCreateGroup: _handleCreateGroupFromScreen,
@@ -1306,7 +1313,6 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         },
       ),
       HistoryScreen(
-        onBackPressed: () => _navigateToTab(0),
         historyEntries: _userProgress.workoutHistory,
         currentStreakDays: _effectivePersonalStreak,
       ),

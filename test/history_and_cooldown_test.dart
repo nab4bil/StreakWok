@@ -6,6 +6,7 @@ import 'package:streakwok/features/group/presentation/group_history_screen.dart'
 import 'package:streakwok/features/group/presentation/group_screen.dart';
 import 'package:streakwok/features/history/presentation/history_screen.dart';
 import 'package:streakwok/features/navigation/main_navigation_screen.dart';
+import 'package:streakwok/features/profile/presentation/profile_screen.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -343,6 +344,109 @@ void main() {
         find.text('Anda belum bisa bergabung grup selama 7 hari'),
         findsNWidgets(2),
       );
+    });
+
+    testWidgets('Group, Reports, and Me tabs in MainNavigationScreen do not render header back buttons', (tester) async {
+      tester.view.physicalSize = const Size(800, 1200);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() => tester.view.resetPhysicalSize());
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: MainNavigationScreen(
+            userName: 'ihyal',
+            userEmail: 'ihyal@streakwok.id',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Switch to Group tab -> no header back button
+      await tester.tap(find.text('Group').last);
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byType(GroupScreen),
+          matching: find.byIcon(Icons.chevron_left_rounded),
+        ),
+        findsNothing,
+      );
+
+      // Switch to Reports tab -> only month-navigation chevron exists (no header back button)
+      await tester.tap(find.text('Reports').last);
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byType(HistoryScreen),
+          matching: find.byIcon(Icons.chevron_left_rounded),
+        ),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('history_prev_month_btn')), findsOneWidget);
+
+      // Switch to Me tab -> no back button
+      await tester.tap(find.text('Me').last);
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byType(ProfileScreen),
+          matching: find.byIcon(Icons.chevron_left_rounded),
+        ),
+        findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: find.byType(ProfileScreen),
+          matching: find.byIcon(Icons.arrow_back),
+        ),
+        findsNothing,
+      );
+    });
+
+    testWidgets('Completing active day in MainNavigationScreen immediately advances Plan card to next day without extra DONE tap', (tester) async {
+      tester.view.physicalSize = const Size(800, 1200);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() => tester.view.resetPhysicalSize());
+
+      const email = 'advance@streakwok.id';
+      final accountKey = UserProgressService.getAccountKey(email: email);
+      await UserProgressService.saveProgress(
+        UserAccountProgress(
+          accountKey: accountKey,
+          currentActiveDay: 4, // Rest day
+          streakDays: 3,
+          personalStreakDays: 3,
+          isUserCompleted: false,
+          hasGroup: false,
+        ),
+      );
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: MainNavigationScreen(
+            userName: 'ihyal',
+            userEmail: email,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Tap START on Day 4 and complete Rest Day
+      await tester.tap(find.text('START'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Mark Rest Completed'));
+      await tester.pumpAndSettle();
+
+      final saved = await UserProgressService.loadProgress(accountKey);
+      expect(saved.currentActiveDay, 5);
+      expect(saved.isUserCompleted, isTrue);
+      expect(saved.personalStreakDays, 4);
+      expect(saved.workoutHistory.length, 1);
+      expect(saved.workoutHistory.first.dayNumber, 4);
+
+      // Next active day (Day 5) immediately offers START instead of DONE
+      expect(find.text('START'), findsOneWidget);
+      expect(find.text('DONE'), findsNothing);
     });
   });
 }

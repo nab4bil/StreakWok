@@ -78,7 +78,7 @@ void main() {
     test('syncForDate resets solo user daily completion when calendar date changes', () {
       const yesterdayCompleted = UserAccountProgress(
         accountKey: 'solo_user',
-        currentActiveDay: 2,
+        currentActiveDay: 3,
         streakDays: 2,
         personalStreakDays: 2,
         isUserCompleted: true,
@@ -113,7 +113,7 @@ void main() {
       final twoDaysLater = missed.syncForDate(DateTime(2026, 11, 26, 8, 0));
       expect(twoDaysLater.streakDays, 0);
       expect(twoDaysLater.personalStreakDays, 0);
-      expect(twoDaysLater.currentActiveDay, 4);
+      expect(twoDaysLater.currentActiveDay, 3);
       expect(twoDaysLater.isUserCompleted, isFalse);
     });
 
@@ -336,6 +336,7 @@ void main() {
 
       final gearBtn = find.byKey(const Key('solo_difficulty_settings_btn'));
       expect(gearBtn, findsOneWidget);
+      expect(find.byIcon(Icons.settings_outlined), findsOneWidget);
 
       await tester.tap(gearBtn);
       await tester.pumpAndSettle();
@@ -367,6 +368,46 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('solo_difficulty_settings_btn')), findsNothing);
+    });
+
+    testWidgets('DashboardScreen shows START when advanced to next day even after today streak is completed, and DONE on completed Day 30', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: DashboardScreen(
+            userName: 'ihyal',
+            hasGroup: false,
+            currentActiveDay: 2,
+            isUserCompleted: true,
+            isCurrentDayCompleted: false,
+            streakDays: 1,
+            onToggleWorkout: () {},
+            onRecordWorkoutSession: (_, __, ___) {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('START'), findsOneWidget);
+      expect(find.text('DONE'), findsNothing);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: DashboardScreen(
+            userName: 'ihyal',
+            hasGroup: false,
+            currentActiveDay: 30,
+            isUserCompleted: true,
+            isCurrentDayCompleted: true,
+            streakDays: 30,
+            onToggleWorkout: () {},
+            onRecordWorkoutSession: (_, __, ___) {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('DONE'), findsOneWidget);
+      expect(find.text('START'), findsNothing);
     });
   });
 }
