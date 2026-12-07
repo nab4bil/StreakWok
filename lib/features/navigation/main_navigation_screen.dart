@@ -41,6 +41,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   String? _watchedGroupCode;
   List<GroupMemberItem>? _cloudMembers;
   bool? _cloudIsStreakRestoredToday;
+  String? _cloudLastStreakIncrementDate;
 
   String get _accountKey => UserProgressService.getAccountKey(
         email: widget.userEmail,
@@ -118,7 +119,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
           email: widget.userEmail,
         );
       }
-    } else {
+    } else if (cloudProfile.errorMessage == null) {
       await sync.saveUserProfile(
         uid: user.uid,
         progress: _userProgress,
@@ -168,10 +169,13 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       _groupCloudSub?.cancel();
       _groupCloudSub = null;
       _watchedGroupCode = null;
-      if (_cloudMembers != null || _cloudIsStreakRestoredToday != null) {
+      if (_cloudMembers != null ||
+          _cloudIsStreakRestoredToday != null ||
+          _cloudLastStreakIncrementDate != null) {
         setState(() {
           _cloudMembers = null;
           _cloudIsStreakRestoredToday = null;
+          _cloudLastStreakIncrementDate = null;
         });
       }
       return;
@@ -181,9 +185,43 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     _watchedGroupCode = code;
     _groupCloudSub?.cancel();
     _groupCloudSub = sync.watchGroup(code).listen((group) {
-      if (!mounted || group == null) return;
+      if (!mounted) return;
+      if (group == null) {
+        _handleMissingCloudGroup(code);
+        return;
+      }
       _onCloudGroupSnapshot(group, uid);
     });
+  }
+
+  Future<void> _handleMissingCloudGroup(String deletedCode) async {
+    if (!_userProgress.hasGroup ||
+        _userProgress.inviteCode.trim().toUpperCase() != deletedCode) {
+      return;
+    }
+    final todayKey = UserAccountProgress.dateKeyFor(DateTime.now());
+    final soloProgress = _userProgress.copyWith(
+      hasGroup: false,
+      isLeader: false,
+      groupName: 'gerup ketat',
+      inviteCode: '',
+      streakDays: _effectivePersonalStreak,
+      isUserCompleted: _userProgress.lastCompletedDate == todayKey,
+      clearGroupCreatedAt: true,
+    );
+    await _updateUserProgress(soloProgress);
+    if (!mounted) return;
+    setState(() {
+      _cloudMembers = null;
+      _cloudIsStreakRestoredToday = null;
+      _cloudLastStreakIncrementDate = null;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Group no longer exists. Switched back to solo mode.'),
+        backgroundColor: Color(0xFF1A1D1E),
+      ),
+    );
   }
 
   Future<void> _onCloudGroupSnapshot(
@@ -194,11 +232,15 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         _userProgress.inviteCode.toUpperCase() == group.inviteCode &&
         !group.containsMember(uid) &&
         group.kickedUids.contains(uid)) {
+      final todayKey = UserAccountProgress.dateKeyFor(DateTime.now());
       final cooldownEnd = DateTime.now().add(const Duration(days: 7));
       final kickedProgress = _userProgress.copyWith(
         hasGroup: false,
         isLeader: false,
+        groupName: 'gerup ketat',
+        inviteCode: '',
         streakDays: _userProgress.personalStreakDays,
+        isUserCompleted: _userProgress.lastCompletedDate == todayKey,
         cooldownUntil: cooldownEnd,
         clearGroupCreatedAt: true,
       );
@@ -230,6 +272,8 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
 
     final now = DateTime.now();
     final isLeader = group.leaderUid == uid;
+    final currentMember = group.members.where((m) => m.uid == uid).firstOrNull;
+    final bool isDoneInGroupToday = currentMember?.isDoneOn(todayKey) ?? false;
     final syncedStreak = group.effectiveStreakForDate(now);
     if (group.streakDays > 0 && syncedStreak == 0) {
       unawaited(
@@ -249,7 +293,8 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       workoutDifficulty: group.workoutDifficulty,
       groupCreatedAt: group.createdAt ?? _userProgress.groupCreatedAt,
       streakDays: syncedStreak,
-    );
+      isUserCompleted: isDoneInGroupToday,
+    ).syncForDate(now);
 
     await UserProgressService.saveProgress(updated);
     if (!mounted) return;
@@ -257,7 +302,33 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       _userProgress = updated;
       _cloudMembers = mappedMembers;
       _cloudIsStreakRestoredToday = group.isRestoredOn(todayKey);
+      _cloudLastStreakIncrementDate = group.lastStreakIncrementDate;
     });
+  }
+
+  bool _isCloudRestoreWindowExpired(DateTime now) {
+    final lastInc = _cloudLastStreakIncrementDate;
+    if (lastInc == null) return false;
+    final parsed = DateTime.tryParse(lastInc);
+    if (parsed == null) return false;
+    final lastDateOnly = DateTime(parsed.year, parsed.month, parsed.day);
+    final todayDateOnly = DateTime(now.year, now.month, now.day);
+    return todayDateOnly.difference(lastDateOnly).inDays >= 2 && now.hour >= 13;
+  }
+
+  bool _isCloudPastDeadline(DateTime now) {
+    final lastInc = _cloudLastStreakIncrementDate;
+    if (lastInc != null) {
+      final parsed = DateTime.tryParse(lastInc);
+      if (parsed != null) {
+        final lastDateOnly = DateTime(parsed.year, parsed.month, parsed.day);
+        final todayDateOnly = DateTime(now.year, now.month, now.day);
+        if (todayDateOnly.difference(lastDateOnly).inDays >= 2) {
+          return true;
+        }
+      }
+    }
+    return now.hour >= 13;
   }
 
   Future<void> _handleNameChanged(String newName) async {
@@ -1000,13 +1071,14 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         inviteCode: inputCode,
         uid: uid,
         userName: _activeUserName,
-        isUserCompleted: _userProgress.isUserCompleted,
+        isUserCompleted: false,
         currentActiveDay: _userProgress.currentActiveDay,
       );
       if (res.success && res.group != null) {
         await _onCloudGroupSnapshot(res.group!, uid);
         final updated = _userProgress.copyWith(
           clearCooldown: true,
+          isUserCompleted: false,
           personalStreakDays: savedPersonal,
         );
         await _updateUserProgress(updated);
@@ -1029,6 +1101,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         inviteCode: inputCode,
         memberCount: 3,
         maxMembers: 4,
+        isUserCompleted: false,
         personalStreakDays: savedPersonal,
         clearCooldown: true,
         groupCreatedAt: _userProgress.groupCreatedAt ?? DateTime.now(),
@@ -1133,11 +1206,15 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       );
     }
 
+    final todayKey = UserAccountProgress.dateKeyFor(DateTime.now());
     final cooldownEnd = DateTime.now().add(const Duration(days: 7));
     final updated = _userProgress.copyWith(
       hasGroup: false,
       isLeader: false,
+      groupName: 'gerup ketat',
+      inviteCode: '',
       streakDays: _userProgress.personalStreakDays,
+      isUserCompleted: _userProgress.lastCompletedDate == todayKey,
       cooldownUntil: cooldownEnd,
       clearGroupCreatedAt: true,
     );
@@ -1208,9 +1285,11 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   }
 
   Future<void> _handleUpgradePro() async {
+    final bool canExpandGroup =
+        !_userProgress.hasGroup || _userProgress.isLeader;
     final updated = _userProgress.copyWith(
       isPro: true,
-      maxMembers: 10,
+      maxMembers: canExpandGroup ? 10 : _userProgress.maxMembers,
       restoresLeft: 5,
     );
     await _updateUserProgress(updated);
@@ -1290,6 +1369,12 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         maxMembers: _userProgress.maxMembers,
         isPro: _userProgress.isPro,
         initialRestoresLeft: _userProgress.restoresLeft,
+        isPastDeadline: _userProgress.hasGroup
+            ? _isCloudPastDeadline(DateTime.now())
+            : null,
+        isRestoreDeadlineExpired: _userProgress.hasGroup
+            ? _isCloudRestoreWindowExpired(DateTime.now())
+            : null,
         cooldownUntil: _userProgress.cooldownUntil,
         groupCreatedAt: _userProgress.groupCreatedAt,
         workoutDifficulty: _userProgress.workoutDifficulty,

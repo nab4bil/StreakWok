@@ -83,6 +83,19 @@ class _LoginScreenState extends State<LoginScreen> {
               existingUsername,
             );
           }
+        } else if (cloudProfile.errorMessage != null) {
+          if (existingUsername == null || existingUsername.isEmpty) {
+            if (!mounted) return;
+            setState(() => _isLoading = false);
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(cloudProfile.errorMessage!),
+                backgroundColor: Colors.redAccent,
+                duration: const Duration(seconds: 4),
+              ),
+            );
+            return;
+          }
         } else if (existingUsername != null && existingUsername.isNotEmpty) {
           // Migrasi otomatis data lokal lama ke Cloud Firestore saat pertama kali login Firebase
           final localProgress =

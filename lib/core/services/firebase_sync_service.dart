@@ -450,26 +450,61 @@ class FirebaseSyncService {
 
         final cleanName = userName.trim();
         final isLeader = group.leaderUid == uid;
+        final existingMember = alreadyMember
+            ? Map<String, dynamic>.from(
+                rawMembers[uid] as Map? ?? const {},
+              )
+            : null;
+        final String? memberCompletedDate = alreadyMember
+            ? (existingMember?['lastCompletedDate'] as String?) ??
+                (isUserCompleted ? todayKey : null)
+            : null;
+        final int memberDay = alreadyMember
+            ? ((existingMember?['completedDay'] as num?)?.toInt() ??
+                currentActiveDay)
+            : (group.createdAt != null
+                ? (DateTime(DateTime.now().year, DateTime.now().month,
+                                DateTime.now().day)
+                            .difference(DateTime(
+                                group.createdAt!.year,
+                                group.createdAt!.month,
+                                group.createdAt!.day))
+                            .inDays +
+                        1)
+                    .clamp(1, 30)
+                : 1);
+
         rawMembers[uid] = CloudGroupMember(
           uid: uid,
           name: cleanName,
           initials: initialsFor(cleanName),
           isLeader: isLeader,
-          lastCompletedDate: isUserCompleted ? todayKey : null,
-          completedDay: currentActiveDay,
+          lastCompletedDate: memberCompletedDate,
+          completedDay: memberDay,
         ).toMap();
 
         final updatedKicked = List<String>.from(group.kickedUids)
           ..removeWhere((id) => id == uid);
 
+        final streakUpdate = _recalculateStreakAfterChange(
+          rawData: rawData,
+          rawMembers: rawMembers,
+          todayKey: todayKey,
+        );
+
         final updatedMap = Map<String, dynamic>.from(rawData)
           ..['members'] = rawMembers
           ..['kickedUids'] = updatedKicked
+          ..['streakDays'] = streakUpdate.streakDays
+          ..['lastStreakIncrementDate'] =
+              streakUpdate.lastStreakIncrementDate
           ..['updatedAt'] = FieldValue.serverTimestamp();
 
         tx.update(docRef, {
           'members': rawMembers,
           'kickedUids': updatedKicked,
+          'streakDays': streakUpdate.streakDays,
+          'lastStreakIncrementDate': streakUpdate.lastStreakIncrementDate,
           'updatedAt': FieldValue.serverTimestamp(),
         });
 
@@ -498,6 +533,8 @@ class FirebaseSyncService {
         .collection('groups')
         .doc(code)
         .snapshots()
+        .where((snap) =>
+            (snap.exists && snap.data() != null) || !snap.metadata.isFromCache)
         .map((snap) {
           final data = snap.data();
           if (!snap.exists || data == null) return null;

@@ -179,5 +179,42 @@ void main() {
       expect(find.text('Amba Master'), findsOneWidget);
       expect(find.text('Profile name updated'), findsOneWidget);
     });
+
+    testWidgets('5. ProfileScreen renders cleanly on 411dp narrow viewport with long group name without overflow', (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1080, 2400);
+      tester.view.devicePixelRatio = 2.625;
+      addTearDown(() => tester.view.resetPhysicalSize());
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: ProfileScreen(
+            userName: 'ihyal',
+            hasGroup: true,
+            groupName: 'Komunitas Olahraga Pagi Indonesia Sangat Panjang Sekali',
+            isPro: false,
+            restoresLeft: 3,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('profile_upgrade_pro_btn')), findsOneWidget);
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: ProfileScreen(
+            userName: 'ihyal',
+            hasGroup: true,
+            groupName: 'Komunitas Olahraga Pagi Indonesia Sangat Panjang Sekali',
+            isPro: true,
+            restoresLeft: 5,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Pro Active'), findsOneWidget);
+      expect(find.text('10 Members Capacity'), findsOneWidget);
+    });
   });
 }

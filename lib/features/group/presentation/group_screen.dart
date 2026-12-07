@@ -793,17 +793,28 @@ class _GroupScreenState extends State<GroupScreen>
     );
   }
 
+  bool get _isStreakBroken {
+    final bool allDone = _members.isNotEmpty && _members.every((m) => m.isDone);
+    final bool isPast13 = widget.isPastDeadline ?? (DateTime.now().hour >= 13);
+    return !allDone && isPast13 && !_isStreakRestored;
+  }
+
   void _showUpgradeProModal() {
     showUpgradeProBottomSheet(
       context: context,
       onUpgradeConfirmed: () {
+        final bool shouldReviveBrokenStreak = widget.hasGroup && _isStreakBroken;
         setState(() {
           _isPro = true;
           _restoresLeft = 5;
-          _isStreakRestored = true;
+          if (shouldReviveBrokenStreak) {
+            _isStreakRestored = true;
+          }
         });
         widget.onUpgradePro?.call();
-        widget.onRestoreQuotaChanged?.call(5);
+        if (shouldReviveBrokenStreak) {
+          widget.onStreakRestoredToday?.call();
+        }
         _jiggleController.forward(from: 0.0);
       },
       onProcessPayment: widget.onProcessUpgradePayment,
@@ -963,8 +974,7 @@ class _GroupScreenState extends State<GroupScreen>
     final streakDays = widget.streakDays;
     final isDone = widget.isUserCompleted;
     final bool allDone = _members.isNotEmpty && _members.every((m) => m.isDone);
-    final bool isPast13 = widget.isPastDeadline ?? (DateTime.now().hour >= 13);
-    final bool isStreakBroken = !allDone && isPast13 && !_isStreakRestored;
+    final bool isStreakBroken = _isStreakBroken;
     final bool isStreakLit = allDone || _isStreakRestored;
 
     return Scaffold(
@@ -1125,60 +1135,52 @@ class _GroupScreenState extends State<GroupScreen>
                                     ),
                                   ),
                                   const SizedBox(width: 12),
-                                  GestureDetector(
-                                    behavior: HitTestBehavior.opaque,
-                                    onTap: () {
-                                      setState(() {
-                                        _isStreakRestored = !_isStreakRestored;
-                                      });
-                                    },
-                                    child: Column(
-                                      children: [
-                                        AnimatedBuilder(
-                                          animation: _jiggleAnimation,
-                                          builder: (context, child) {
-                                            final scale = 1.0 +
-                                                (_jiggleController.value > 0
-                                                    ? (0.28 *
-                                                        (1.0 -
-                                                            ((_jiggleController
-                                                                            .value -
-                                                                        0.5)
-                                                                    .abs() *
-                                                                2)))
-                                                    : 0.0);
-                                            return Transform.scale(
-                                              scale: scale,
-                                              child: Transform.rotate(
-                                                angle: _jiggleAnimation.value,
-                                                child: child,
-                                              ),
-                                            );
-                                          },
-                                          child: SizedBox(
-                                            width: 52,
-                                            height: 52,
-                                            child: CustomPaint(
-                                              painter: _TikTokFlamePainter(
-                                                  isLit: isStreakLit),
+                                  Column(
+                                    children: [
+                                      AnimatedBuilder(
+                                        animation: _jiggleAnimation,
+                                        builder: (context, child) {
+                                          final scale = 1.0 +
+                                              (_jiggleController.value > 0
+                                                  ? (0.28 *
+                                                      (1.0 -
+                                                          ((_jiggleController
+                                                                          .value -
+                                                                      0.5)
+                                                                  .abs() *
+                                                              2)))
+                                                  : 0.0);
+                                          return Transform.scale(
+                                            scale: scale,
+                                            child: Transform.rotate(
+                                              angle: _jiggleAnimation.value,
+                                              child: child,
                                             ),
+                                          );
+                                        },
+                                        child: SizedBox(
+                                          width: 52,
+                                          height: 52,
+                                          child: CustomPaint(
+                                            painter: _TikTokFlamePainter(
+                                                isLit: isStreakLit),
                                           ),
                                         ),
-                                        const SizedBox(height: 2),
-                                        Text(
-                                          '$streakDays',
-                                          style: TextStyle(
-                                            fontSize: 26,
-                                            fontWeight: FontWeight.w900,
-                                            color: isStreakLit
-                                                ? const Color(0xFFFF5722)
-                                                : const Color(0xFF9CA3AF),
-                                            letterSpacing: -0.5,
-                                            height: 1.0,
-                                          ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        '$streakDays',
+                                        style: TextStyle(
+                                          fontSize: 26,
+                                          fontWeight: FontWeight.w900,
+                                          color: isStreakLit
+                                              ? const Color(0xFFFF5722)
+                                              : const Color(0xFF9CA3AF),
+                                          letterSpacing: -0.5,
+                                          height: 1.0,
                                         ),
-                                      ],
-                                    ),
+                                      ),
+                                    ],
                                   ),
                                 ],
                               ),
@@ -1301,8 +1303,10 @@ class _GroupScreenState extends State<GroupScreen>
                         Row(
                           children: [
                             Expanded(
-                              child: _buildStatCard('Capacity',
-                                  '${_members.length} / ${_isPro ? 10 : widget.maxMembers}'),
+                              child: _buildStatCard(
+                                'Capacity',
+                                '${_members.length} / ${(_isLeaderMode && _isPro && widget.maxMembers < 10) ? 10 : widget.maxMembers}',
+                              ),
                             ),
                             const SizedBox(width: 6),
                             Expanded(
