@@ -763,7 +763,6 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     final nameController = TextEditingController();
     String selectedDifficulty = _userProgress.workoutDifficulty;
     final int maxCap = _userProgress.isPro ? 10 : 4;
-    int capacity = 2;
     String? errorText;
 
     showModalBottomSheet(
@@ -903,58 +902,44 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
                   ),
                   const SizedBox(height: 14),
 
-                  // 3. Group Capacity Stepper
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      const Text(
-                        'Group Capacity',
-                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF1A1D1E)),
-                      ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF00D09E),
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Text(
-                          _userProgress.isPro
-                              ? 'Pro Tier: 2–10 Members'
-                              : 'Free Tier: 2–4 Members',
-                          style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Colors.white),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-
+                  // 3. Auto Tier Capacity Info (Max Members per Tier)
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                     decoration: BoxDecoration(
                       color: const Color(0xFFFAFCFB),
                       borderRadius: BorderRadius.circular(12),
                       border: Border.all(color: const Color(0xFFE6ECE8), width: 1.5),
                     ),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    child: Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 8,
+                      runSpacing: 6,
                       children: [
-                        IconButton(
-                          icon: const Icon(Icons.remove, size: 18),
-                          color: capacity > 2 ? const Color(0xFF1A1D1E) : Colors.grey.shade400,
-                          onPressed: capacity > 2 ? () => setModalState(() => capacity--) : null,
-                        ),
-                        Text(
-                          '$capacity Members',
-                          style: const TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w800,
+                        const Text(
+                          'Group Capacity',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
                             color: Color(0xFF1A1D1E),
                           ),
                         ),
-                        IconButton(
-                          icon: const Icon(Icons.add, size: 18),
-                          color: capacity < maxCap ? const Color(0xFF1A1D1E) : Colors.grey.shade400,
-                          onPressed: capacity < maxCap ? () => setModalState(() => capacity++) : null,
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF00D09E),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            _userProgress.isPro
+                                ? 'Pro Tier • Up to 10 Members'
+                                : 'Free Tier • Up to 4 Members',
+                            style: const TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                              color: Colors.white,
+                            ),
+                          ),
                         ),
                       ],
                     ),
@@ -977,7 +962,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
                         final err = await _createGroupAction(
                           name: gName,
                           difficulty: selectedDifficulty,
-                          capacity: capacity,
+                          capacity: maxCap,
                         );
                         if (err != null) {
                           setModalState(() => errorText = err);

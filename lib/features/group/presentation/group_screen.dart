@@ -117,7 +117,6 @@ class _GroupScreenState extends State<GroupScreen>
   final TextEditingController _joinCodeController = TextEditingController();
   final TextEditingController _createNameController = TextEditingController();
   String _createDifficulty = 'Intermediate';
-  int _createCapacity = 4;
   String? _joinFeedback;
   bool _isJoinError = false;
 
@@ -980,7 +979,7 @@ class _GroupScreenState extends State<GroupScreen>
     }
 
     if (widget.onCreateGroup != null) {
-      widget.onCreateGroup!(name, _createDifficulty, _createCapacity);
+      widget.onCreateGroup!(name, _createDifficulty, _isPro ? 10 : 4);
     }
   }
 
@@ -1944,42 +1943,9 @@ class _GroupScreenState extends State<GroupScreen>
                                     '4 sets • 20 reps • 20s rest (Intense)'),
                                 const SizedBox(height: 16),
 
-                                Row(
-                                  mainAxisAlignment:
-                                      MainAxisAlignment.spaceBetween,
-                                  children: [
-                                    const Text(
-                                      'Group Capacity',
-                                      style: TextStyle(
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.w700,
-                                          color: Color(0xFF1A1D1E)),
-                                    ),
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 8, vertical: 2),
-                                      decoration: BoxDecoration(
-                                        color: const Color(0xFF00D09E),
-                                        borderRadius: BorderRadius.circular(8),
-                                      ),
-                                      child: Text(
-                                        _isPro
-                                            ? 'Pro Tier: 2–10 Members'
-                                            : 'Free Tier: 2–4 Members',
-                                        style: const TextStyle(
-                                            fontSize: 11,
-                                            fontWeight: FontWeight.w700,
-                                            color: Colors.white),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 8),
-
-                                // Stepper Container
                                 Container(
                                   padding: const EdgeInsets.symmetric(
-                                      horizontal: 10, vertical: 6),
+                                      horizontal: 14, vertical: 12),
                                   decoration: BoxDecoration(
                                     color: const Color(0xFFFAFCFB),
                                     borderRadius: BorderRadius.circular(14),
@@ -1987,43 +1953,37 @@ class _GroupScreenState extends State<GroupScreen>
                                         color: const Color(0xFFE6ECE8),
                                         width: 1.5),
                                   ),
-                                  child: Row(
-                                    mainAxisAlignment:
-                                        MainAxisAlignment.spaceBetween,
+                                  child: Wrap(
+                                    alignment: WrapAlignment.spaceBetween,
+                                    crossAxisAlignment:
+                                        WrapCrossAlignment.center,
+                                    spacing: 8,
+                                    runSpacing: 6,
                                     children: [
-                                      IconButton(
-                                        onPressed: _createCapacity > 2
-                                            ? () => setState(
-                                                () => _createCapacity--)
-                                            : null,
-                                        icon:
-                                            const Icon(Icons.remove, size: 18),
+                                      const Text(
+                                        'Group Capacity',
+                                        style: TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w700,
+                                            color: Color(0xFF1A1D1E)),
                                       ),
-                                      Column(
-                                        children: [
-                                          Text(
-                                            '$_createCapacity',
-                                            style: const TextStyle(
-                                                fontSize: 20,
-                                                fontWeight: FontWeight.w800,
-                                                color: Color(0xFF1A1D1E)),
-                                          ),
-                                          const Text(
-                                            'MEMBERS',
-                                            style: TextStyle(
-                                                fontSize: 10,
-                                                fontWeight: FontWeight.w600,
-                                                color: Color(0xFF8C949D)),
-                                          ),
-                                        ],
-                                      ),
-                                      IconButton(
-                                        onPressed:
-                                            _createCapacity < (_isPro ? 10 : 4)
-                                                ? () => setState(
-                                                    () => _createCapacity++)
-                                                : null,
-                                        icon: const Icon(Icons.add, size: 18),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 10, vertical: 4),
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFF00D09E),
+                                          borderRadius:
+                                              BorderRadius.circular(8),
+                                        ),
+                                        child: Text(
+                                          _isPro
+                                              ? 'Pro Tier • Up to 10 Members'
+                                              : 'Free Tier • Up to 4 Members',
+                                          style: const TextStyle(
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.w700,
+                                              color: Colors.white),
+                                        ),
                                       ),
                                     ],
                                   ),
@@ -2128,26 +2088,29 @@ class _GroupScreenState extends State<GroupScreen>
         child: Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: const TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      color: Color(0xFF1A1D1E)),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  subtitle,
-                  style: const TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w500,
-                      color: Color(0xFF6B7280)),
-                ),
-              ],
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF1A1D1E)),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    subtitle,
+                    style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w500,
+                        color: Color(0xFF6B7280)),
+                  ),
+                ],
+              ),
             ),
+            const SizedBox(width: 8),
             Container(
               width: 18,
               height: 18,
