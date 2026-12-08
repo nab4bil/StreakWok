@@ -1,12 +1,14 @@
 import 'dart:async';
 import 'package:google_mlkit_pose_detection/google_mlkit_pose_detection.dart';
 import '../domain/mediapipe_pose_detector.dart';
+import '../domain/pose_subject_tracker.dart';
 
 /// On-device MediaPipe/BlazePose detector powered by Google ML Kit.
 class MlKitPoseDetector implements MediaPipePoseDetector {
   PoseDetector? _detector;
   final PoseDetectionModel model;
   final PoseDetectionMode mode;
+  final PoseSubjectTracker _subjectTracker = PoseSubjectTracker();
   final StreamController<PoseLandmarkResult> _controller =
       StreamController<PoseLandmarkResult>.broadcast();
   bool _isDisposed = false;
@@ -17,6 +19,10 @@ class MlKitPoseDetector implements MediaPipePoseDetector {
   });
 
   bool get isInitialized => _detector != null && !_isDisposed;
+
+  void resetTracking() {
+    _subjectTracker.reset();
+  }
 
   @override
   Future<void> initialize() async {
@@ -43,36 +49,38 @@ class MlKitPoseDetector implements MediaPipePoseDetector {
     if (_isDisposed) return null;
 
     if (poses.isEmpty) {
+      final selection = _subjectTracker.selectPrimary(const []);
       final empty = PoseLandmarkResult(
-        landmarks: const [],
-        confidenceScore: 0.0,
+        landmarks: selection.landmarks,
+        confidenceScore: selection.confidenceScore,
+        detectedPersonCount: selection.detectedPersonCount,
+        subjectChanged: selection.subjectChanged,
         timestamp: DateTime.now(),
       );
       if (!_controller.isClosed) _controller.add(empty);
       return empty;
     }
 
-    final firstPose = poses.first;
-    final points = <LandmarkPoint>[];
-    double likelihoodSum = 0.0;
+    final poseCandidates = <List<LandmarkPoint>>[
+      for (final pose in poses)
+        [
+          for (final entry in pose.landmarks.entries)
+            LandmarkPoint(
+              id: entry.key.index,
+              x: entry.value.x,
+              y: entry.value.y,
+              z: entry.value.z,
+              visibility: entry.value.likelihood,
+            ),
+        ],
+    ];
 
-    for (final entry in firstPose.landmarks.entries) {
-      final lm = entry.value;
-      points.add(
-        LandmarkPoint(
-          id: entry.key.index,
-          x: lm.x,
-          y: lm.y,
-          z: lm.z,
-          visibility: lm.likelihood,
-        ),
-      );
-      likelihoodSum += lm.likelihood;
-    }
-
+    final selection = _subjectTracker.selectPrimary(poseCandidates);
     final result = PoseLandmarkResult(
-      landmarks: points,
-      confidenceScore: points.isEmpty ? 0.0 : likelihoodSum / points.length,
+      landmarks: selection.landmarks,
+      confidenceScore: selection.confidenceScore,
+      detectedPersonCount: selection.detectedPersonCount,
+      subjectChanged: selection.subjectChanged,
       timestamp: DateTime.now(),
     );
 

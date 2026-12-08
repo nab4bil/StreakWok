@@ -15,11 +15,15 @@ class PoseLandmarkResult {
   final List<LandmarkPoint> landmarks;
   final double confidenceScore;
   final DateTime timestamp;
+  final int detectedPersonCount;
+  final bool subjectChanged;
 
   PoseLandmarkResult({
     required this.landmarks,
     required this.confidenceScore,
     required this.timestamp,
+    this.detectedPersonCount = 1,
+    this.subjectChanged = false,
   });
 }
 

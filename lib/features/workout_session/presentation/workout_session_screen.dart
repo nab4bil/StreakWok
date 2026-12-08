@@ -12,6 +12,7 @@ import '../../pose_detection/data/camera_image_converter.dart';
 import '../../pose_detection/data/mlkit_pose_detector.dart';
 import '../../pose_detection/domain/exercise_pose_analyzer.dart';
 import '../../pose_detection/domain/mediapipe_pose_detector.dart';
+import '../../pose_detection/domain/pose_landmark_smoother.dart';
 import '../../pose_detection/presentation/live_pose_skeleton_painter.dart';
 
 enum WorkoutSessionPhase {
@@ -107,7 +108,7 @@ enum _CameraPipelineState {
 }
 
 class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
-    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+    with TickerProviderStateMixin, WidgetsBindingObserver {
   WorkoutSessionPhase _phase = WorkoutSessionPhase.countdown;
 
   // Countdown state
@@ -150,14 +151,17 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
   CameraController? _cameraController;
   MlKitPoseDetector? _poseDetector;
   late final ExercisePoseAnalyzer _poseAnalyzer;
+  late final PoseLandmarkSmoother _landmarkSmoother;
   bool _isProcessingFrame = false;
   bool _isDisposed = false;
   DateTime _lastProcessedFrameAt = DateTime.fromMillisecondsSinceEpoch(0);
   DateTime? _lastPlankHoldAt;
+  List<LandmarkPoint> _previousLandmarks = const [];
   List<LandmarkPoint> _latestLandmarks = const [];
   Size _latestImageSize = Size.zero;
   String _poseFeedback = 'Show full body in camera view';
   bool _isHoldingPlankForm = false;
+  bool _multiplePeopleDetected = false;
   bool _showDebugManualControls = false;
   double? _primaryAngle;
 
@@ -182,6 +186,7 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
   }
 
   late AnimationController _pulseController;
+  late AnimationController _skeletonAnimController;
 
   CameraDescription? get _activeCamera =>
       (_cameras.isNotEmpty && _selectedCameraIndex < _cameras.length)
@@ -196,6 +201,10 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
       vsync: this,
       duration: const Duration(milliseconds: 1500),
     )..repeat(reverse: true);
+    _skeletonAnimController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 55),
+    )..value = 1.0;
 
     if (widget.initialExerciseIndex > 0 &&
         widget.initialExerciseIndex < _exercises.length) {
@@ -207,6 +216,7 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
     _restSecondsRemaining = _defaultRestSeconds;
 
     _poseAnalyzer = ExercisePoseAnalyzer(exerciseName: _currentExerciseName);
+    _landmarkSmoother = PoseLandmarkSmoother();
     _poseFeedback = ExercisePoseAnalyzer.initialPromptFor(_currentExerciseName);
     _initCamera(fromInitState: true);
     _startInitialCountdown();
@@ -220,6 +230,7 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
     _workoutTimer?.cancel();
     _restTimer?.cancel();
     _pulseController.dispose();
+    _skeletonAnimController.dispose();
     unawaited(_disposeCameraPipeline());
     super.dispose();
   }
@@ -330,10 +341,16 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
       return;
     }
     final nextIndex = (_selectedCameraIndex + 1) % _cameras.length;
+    _poseDetector?.resetTracking();
+    _landmarkSmoother.reset();
+    _poseAnalyzer.resetSessionState();
+    _skeletonAnimController.value = 1.0;
     setState(() {
+      _previousLandmarks = const [];
       _latestLandmarks = const [];
       _latestImageSize = Size.zero;
       _isHoldingPlankForm = false;
+      _multiplePeopleDetected = false;
       _lastPlankHoldAt = null;
       _primaryAngle = null;
       _poseFeedback = ExercisePoseAnalyzer.initialPromptFor(_currentExerciseName);
@@ -378,7 +395,7 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
     }
 
     final now = DateTime.now();
-    if (now.difference(_lastProcessedFrameAt).inMilliseconds < 65) {
+    if (now.difference(_lastProcessedFrameAt).inMilliseconds < 40) {
       return;
     }
 
@@ -407,16 +424,43 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
         return;
       }
 
-      final analysis = _poseAnalyzer.analyze(poseResult, now: now);
+      if (poseResult.subjectChanged) {
+        _landmarkSmoother.reset();
+        _poseAnalyzer.resetSessionState();
+      }
+
+      final smoothedResult = _landmarkSmoother.smooth(
+        poseResult,
+        imageSize: converted.uprightImageSize,
+      );
+      final analysis = _poseAnalyzer.analyze(smoothedResult, now: now);
+
+      final hadLandmarks = _latestLandmarks.isNotEmpty;
+      final hasLandmarks = smoothedResult.landmarks.isNotEmpty;
+      final nextPrevious = (hadLandmarks && hasLandmarks)
+          ? LivePoseSkeletonPainter.interpolateLandmarks(
+              _previousLandmarks,
+              _latestLandmarks,
+              _skeletonAnimController.value,
+            )
+          : smoothedResult.landmarks;
 
       setState(() {
-        _latestLandmarks = poseResult.landmarks;
+        _previousLandmarks = nextPrevious;
+        _latestLandmarks = smoothedResult.landmarks;
         _latestImageSize = converted.uprightImageSize;
         _poseFeedback = analysis.feedbackMessage;
         _isHoldingPlankForm = analysis.isHoldingForm;
+        _multiplePeopleDetected = poseResult.detectedPersonCount > 1;
         _lastPlankHoldAt = analysis.isHoldingForm ? now : null;
         _primaryAngle = analysis.primaryAngle;
       });
+
+      if (hadLandmarks && hasLandmarks) {
+        _skeletonAnimController.forward(from: 0.0);
+      } else {
+        _skeletonAnimController.value = 1.0;
+      }
 
       if (analysis.repIncremented && !_isTimedExercise) {
         HapticFeedback.lightImpact();
@@ -493,11 +537,16 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
       _targetReps = 12;
     }
     _currentReps = 0;
+    _previousLandmarks = const [];
     _latestLandmarks = const [];
     _isHoldingPlankForm = false;
+    _multiplePeopleDetected = false;
     _lastPlankHoldAt = null;
     _primaryAngle = null;
     _poseFeedback = ExercisePoseAnalyzer.initialPromptFor(_currentExerciseName);
+    _poseDetector?.resetTracking();
+    _landmarkSmoother.reset();
+    _skeletonAnimController.value = 1.0;
     _poseAnalyzer.resetForExercise(_currentExerciseName);
   }
 
@@ -985,21 +1034,26 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
         _activeCamera?.lensDirection == CameraLensDirection.front;
 
     return Positioned.fill(
-      child: FittedBox(
-        fit: BoxFit.cover,
-        clipBehavior: Clip.hardEdge,
-        child: SizedBox(
-          width: uprightPreview.width,
-          height: uprightPreview.height,
-          child: CameraPreview(
-            controller,
-            child: CustomPaint(
-              painter: LivePoseSkeletonPainter(
-                landmarks: _latestLandmarks,
-                imageSize: _latestImageSize == Size.zero
-                    ? uprightPreview
-                    : _latestImageSize,
-                mirrorHorizontally: isFrontCamera,
+      child: ColoredBox(
+        color: Colors.black,
+        child: FittedBox(
+          fit: BoxFit.contain,
+          clipBehavior: Clip.hardEdge,
+          child: SizedBox(
+            width: uprightPreview.width,
+            height: uprightPreview.height,
+            child: CameraPreview(
+              controller,
+              child: CustomPaint(
+                painter: LivePoseSkeletonPainter(
+                  landmarks: _latestLandmarks,
+                  previousLandmarks: _previousLandmarks,
+                  progress: _skeletonAnimController,
+                  imageSize: _latestImageSize == Size.zero
+                      ? uprightPreview
+                      : _latestImageSize,
+                  mirrorHorizontally: isFrontCamera,
+                ),
               ),
             ),
           ),
@@ -1328,7 +1382,7 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
   }
 
   Widget _buildPoseFeedbackPill({double maxWidth = 215}) {
-    return Container(
+    final pill = Container(
       constraints: BoxConstraints(maxWidth: maxWidth),
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
       decoration: BoxDecoration(
@@ -1347,6 +1401,34 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
           fontWeight: FontWeight.w700,
         ),
       ),
+    );
+
+    if (!_multiplePeopleDetected) return pill;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        pill,
+        const SizedBox(height: 4),
+        Container(
+          constraints: BoxConstraints(maxWidth: maxWidth),
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+          decoration: BoxDecoration(
+            color: const Color(0xFFFFFBEB).withValues(alpha: 0.95),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: const Color(0xFFF59E0B)),
+          ),
+          child: const Text(
+            '2+ people detected • Locking main user',
+            style: TextStyle(
+              color: Color(0xFF92400E),
+              fontSize: 10,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+      ],
     );
   }
 

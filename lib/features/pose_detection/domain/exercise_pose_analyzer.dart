@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:ui' show VoidCallback;
 import 'mediapipe_pose_detector.dart';
 
 /// Supported bodyweight exercises defined in StreakWok's 30-day program & SDD.
@@ -74,16 +75,28 @@ class ExercisePoseAnalyzer {
   static const int leftAnkleId = 27;
   static const int rightAnkleId = 28;
 
-  static const double minVisibility = 0.45;
-  static const Duration _repCooldown = Duration(milliseconds: 400);
+  static const double minVisibility = 0.35;
+  static const double minDistalVisibility = 0.22;
+  static const double minAverageConfidence = 0.45;
+  static const int confirmFramesRequired = 2;
+  static const int maxMissingFramesBeforeReset = 6;
+  static const Duration _repCooldown = Duration(milliseconds: 450);
 
   ExerciseType _exerciseType;
   ExerciseStage _stage = ExerciseStage.waitingForPose;
   double? _smoothedAngle;
   double? _baselineHipY;
+  double? _baselineShoulderY;
   double? _baselineBodyHeight;
+  double? _baselineLiftHeight;
+  double? _baselineArmSpan;
+  double? _baselineTorsoLength;
+  double? _prevRefScale;
   DateTime? _lastRepAt;
   int _missingPoseFrames = 0;
+  int _downConfirmStreak = 0;
+  int _upConfirmStreak = 0;
+  int _holdConfirmStreak = 0;
 
   ExercisePoseAnalyzer({required String exerciseName})
       : _exerciseType = parseExerciseType(exerciseName);
@@ -149,12 +162,29 @@ class ExercisePoseAnalyzer {
   /// Resets tracking state cleanly when advancing to the next exercise.
   void resetForExercise(String exerciseName) {
     _exerciseType = parseExerciseType(exerciseName);
+    _lastRepAt = null;
+    _resetTrackingState();
+  }
+
+  /// Clears in-progress posture state (e.g., when tracked subject switches).
+  void resetSessionState() {
+    _resetTrackingState();
+  }
+
+  void _resetTrackingState() {
     _stage = ExerciseStage.waitingForPose;
     _smoothedAngle = null;
     _baselineHipY = null;
+    _baselineShoulderY = null;
     _baselineBodyHeight = null;
-    _lastRepAt = null;
+    _baselineLiftHeight = null;
+    _baselineArmSpan = null;
+    _baselineTorsoLength = null;
+    _prevRefScale = null;
     _missingPoseFrames = 0;
+    _downConfirmStreak = 0;
+    _upConfirmStreak = 0;
+    _holdConfirmStreak = 0;
   }
 
   /// Computes interior joint angle at vertex [b] between segments BA and BC (0..180 deg).
@@ -195,6 +225,8 @@ class ExercisePoseAnalyzer {
     if (side == null) {
       return _missingPose('Show full body from side (hands to ankles)');
     }
+    final qualityIssue = _validateSkeletonQuality(side);
+    if (qualityIssue != null) return qualityIssue;
 
     final wrist = side.wrist!;
     final elbow = side.elbow!;
@@ -202,12 +234,13 @@ class ExercisePoseAnalyzer {
     final isHorizontal = _isHorizontalPosture(
       side.shoulder,
       side.ankle,
-      minHorizontalRatio: 0.75,
+      minHorizontalRatio: 0.50,
     );
     // Allow shoulder to descend near floor/wrist height at bottom depth, while blocking
     // hands raised noticeably above shoulders (e.g., lying face-up air punches).
     final handsAboveShoulders = wrist.y < side.shoulder.y - (upperArmLen * 0.20);
     if (!isHorizontal || handsAboveShoulders) {
+      _resetStreaks();
       return PoseAnalysisResult(
         stage: _stage,
         feedbackMessage: 'Get into full push-up plank position',
@@ -219,9 +252,11 @@ class ExercisePoseAnalyzer {
     final shoulderLift = wrist.y - side.shoulder.y;
     final armSpan = _distance(side.shoulder, wrist);
     final kneesOnFloorAtTop =
+        kneeAngle < 158.0 &&
         shoulderLift >= armSpan * 0.35 &&
         _hasKneeOnFloor(side, wrist, shoulderLift);
-    if (kneeAngle < 150.0 || kneesOnFloorAtTop) {
+    if (kneeAngle < 132.0 || kneesOnFloorAtTop) {
+      _resetStreaks();
       return PoseAnalysisResult(
         stage: _stage,
         feedbackMessage: 'Straighten legs onto toes (no knee push-ups)',
@@ -230,7 +265,8 @@ class ExercisePoseAnalyzer {
     }
 
     final bodyAngle = calculateAngle(side.shoulder, side.hip, side.ankle);
-    if (bodyAngle < 140.0) {
+    if (bodyAngle < 120.0) {
+      _resetStreaks();
       return PoseAnalysisResult(
         stage: _stage,
         feedbackMessage: 'Keep torso & hips straight',
@@ -239,10 +275,35 @@ class ExercisePoseAnalyzer {
     }
 
     final elbowAngle = _smooth(calculateAngle(side.shoulder, elbow, wrist));
+    if (elbowAngle >= 138.0 &&
+        _stage != ExerciseStage.activePhase &&
+        shoulderLift < math.max(10.0, armSpan * 0.25)) {
+      _resetStreaks();
+      return PoseAnalysisResult(
+        stage: _stage,
+        feedbackMessage: 'Push chest up onto hands',
+        primaryAngle: elbowAngle,
+        confidence: side.confidence,
+      );
+    }
+
+    final hasChestDescended = _baselineShoulderY == null ||
+        _baselineArmSpan == null ||
+        _baselineLiftHeight == null ||
+        (side.shoulder.y - _baselineShoulderY!) >= _baselineArmSpan! * 0.08 ||
+        (_baselineLiftHeight! - shoulderLift) >= _baselineLiftHeight! * 0.12;
+
     return _evaluateCycleDownUp(
       angle: elbowAngle,
-      upThreshold: 150.0,
-      downThreshold: 108.0,
+      upThreshold: 138.0,
+      downThreshold: 125.0,
+      canEnterDownPhase: hasChestDescended,
+      downBlockedPrompt: 'Lower chest toward floor',
+      onReadyFrame: () {
+        _baselineShoulderY = side.shoulder.y;
+        _baselineLiftHeight = shoulderLift;
+        _baselineArmSpan = armSpan;
+      },
       readyPrompt: 'Lower chest down',
       downPrompt: 'Good depth • Push up!',
       repDonePrompt: 'Push-up counted!',
@@ -256,11 +317,14 @@ class ExercisePoseAnalyzer {
     if (side == null) {
       return _missingPose('Step back: shoulders to ankles must be visible');
     }
+    final qualityIssue = _validateSkeletonQuality(side);
+    if (qualityIssue != null) return qualityIssue;
 
-    final upright = _isUprightPosture(side.shoulder, side.ankle, minVerticalRatio: 0.7) &&
+    final upright = _isUprightPosture(side.shoulder, side.ankle, minVerticalRatio: 0.50) &&
         side.shoulder.y < side.hip.y &&
         side.hip.y < side.ankle.y;
     if (!upright) {
+      _resetStreaks();
       return PoseAnalysisResult(
         stage: _stage,
         feedbackMessage: 'Stand upright in side / 45° view',
@@ -271,20 +335,33 @@ class ExercisePoseAnalyzer {
     final smoothedKnee = _smooth(calculateAngle(side.hip, side.knee, side.ankle));
     final bodyHeight = (side.ankle.y - side.shoulder.y).abs();
 
-    if (smoothedKnee >= 150.0) {
+    if (smoothedKnee >= 140.0) {
+      _downConfirmStreak = 0;
       _baselineHipY = side.hip.y;
+      _baselineShoulderY = side.shoulder.y;
       _baselineBodyHeight = bodyHeight;
-      if (_stage == ExerciseStage.activePhase && _canTriggerRep(now)) {
-        _stage = ExerciseStage.ready;
-        _lastRepAt = now;
+      if (_stage == ExerciseStage.activePhase) {
+        _upConfirmStreak++;
+        if (_upConfirmStreak >= confirmFramesRequired && _canTriggerRep(now)) {
+          _stage = ExerciseStage.ready;
+          _upConfirmStreak = 0;
+          _lastRepAt = now;
+          return PoseAnalysisResult(
+            repIncremented: true,
+            stage: _stage,
+            feedbackMessage: 'Squat counted!',
+            primaryAngle: smoothedKnee,
+            confidence: side.confidence,
+          );
+        }
         return PoseAnalysisResult(
-          repIncremented: true,
           stage: _stage,
-          feedbackMessage: 'Squat counted!',
+          feedbackMessage: 'Good squat • Stand back up!',
           primaryAngle: smoothedKnee,
           confidence: side.confidence,
         );
       }
+      _upConfirmStreak = 0;
       _stage = ExerciseStage.ready;
       return PoseAnalysisResult(
         stage: _stage,
@@ -294,11 +371,16 @@ class ExercisePoseAnalyzer {
       );
     }
 
-    if (smoothedKnee <= 110.0 && _stage == ExerciseStage.ready) {
+    if (smoothedKnee <= 128.0 && _stage == ExerciseStage.ready) {
+      _upConfirmStreak = 0;
       final hasHipDescended = _baselineHipY == null ||
           _baselineBodyHeight == null ||
-          (side.hip.y - _baselineHipY!) >= _baselineBodyHeight! * 0.08;
-      if (!hasHipDescended) {
+          (side.hip.y - _baselineHipY!) >= _baselineBodyHeight! * 0.05;
+      final hasShoulderDescended = _baselineShoulderY == null ||
+          _baselineBodyHeight == null ||
+          (side.shoulder.y - _baselineShoulderY!) >= _baselineBodyHeight! * 0.04;
+      if (!hasHipDescended || !hasShoulderDescended) {
+        _downConfirmStreak = 0;
         return PoseAnalysisResult(
           stage: _stage,
           feedbackMessage: 'Lower hips down into squat',
@@ -306,15 +388,26 @@ class ExercisePoseAnalyzer {
           confidence: side.confidence,
         );
       }
-      _stage = ExerciseStage.activePhase;
+      _downConfirmStreak++;
+      if (_downConfirmStreak >= confirmFramesRequired) {
+        _stage = ExerciseStage.activePhase;
+        _downConfirmStreak = 0;
+        return PoseAnalysisResult(
+          stage: _stage,
+          feedbackMessage: 'Good squat • Stand back up!',
+          primaryAngle: smoothedKnee,
+          confidence: side.confidence,
+        );
+      }
       return PoseAnalysisResult(
         stage: _stage,
-        feedbackMessage: 'Good squat • Stand back up!',
+        feedbackMessage: 'Squat down',
         primaryAngle: smoothedKnee,
         confidence: side.confidence,
       );
     }
 
+    _resetStreaks();
     return PoseAnalysisResult(
       stage: _stage,
       feedbackMessage: _stage == ExerciseStage.activePhase
@@ -330,12 +423,15 @@ class ExercisePoseAnalyzer {
     if (side == null) {
       return _missingPose('Show full body side view on mat');
     }
+    final qualityIssue = _validateSkeletonQuality(side);
+    if (qualityIssue != null) return qualityIssue;
 
     // Require hips and ankles grounded horizontally on mat (blocks standing & bowing).
     final legSpan = _distance(side.hip, side.ankle);
     final isGroundedOnMat = legSpan > 0 &&
-        (side.hip.y - side.ankle.y).abs() <= legSpan * 0.60;
+        (side.hip.y - side.ankle.y).abs() <= legSpan * 0.72;
     if (!isGroundedOnMat) {
+      _resetStreaks();
       return PoseAnalysisResult(
         stage: _stage,
         feedbackMessage: 'Lie down on mat with knees bent',
@@ -344,10 +440,14 @@ class ExercisePoseAnalyzer {
     }
 
     final hipAngle = _smooth(calculateAngle(side.shoulder, side.hip, side.knee));
+    final torsoLen = _distance(side.shoulder, side.hip);
 
-    // Peak-counted cycle: lie back (>= 115 deg) -> curl up (<= 80 deg) counts rep immediately
-    // while user faces screen, then must return >= 115 deg before next rep triggers.
-    if (hipAngle >= 115.0) {
+    // Peak-counted cycle: lie back (>= 106 deg) -> curl up (<= 96 deg) counts rep
+    // once torso visibly lifts upward, preventing flat-back leg pulls from cheating.
+    if (hipAngle >= 106.0) {
+      _resetStreaks();
+      _baselineShoulderY = side.shoulder.y;
+      _baselineTorsoLength = torsoLen;
       _stage = ExerciseStage.ready;
       return PoseAnalysisResult(
         stage: _stage,
@@ -357,9 +457,26 @@ class ExercisePoseAnalyzer {
       );
     }
 
-    if (hipAngle <= 80.0 && _stage == ExerciseStage.ready) {
-      if (_canTriggerRep(now)) {
+    if (hipAngle <= 96.0 && _stage == ExerciseStage.ready) {
+      _upConfirmStreak = 0;
+      final hasTorsoRisen = _baselineShoulderY == null ||
+          _baselineTorsoLength == null ||
+          (_baselineShoulderY! - side.shoulder.y) >=
+              _baselineTorsoLength! * 0.12;
+      if (!hasTorsoRisen) {
+        _downConfirmStreak = 0;
+        return PoseAnalysisResult(
+          stage: _stage,
+          feedbackMessage: 'Lift chest/shoulders toward knees',
+          primaryAngle: hipAngle,
+          confidence: side.confidence,
+        );
+      }
+
+      _downConfirmStreak++;
+      if (_downConfirmStreak >= confirmFramesRequired && _canTriggerRep(now)) {
         _stage = ExerciseStage.activePhase;
+        _downConfirmStreak = 0;
         _lastRepAt = now;
         return PoseAnalysisResult(
           repIncremented: true,
@@ -369,8 +486,15 @@ class ExercisePoseAnalyzer {
           confidence: side.confidence,
         );
       }
+      return PoseAnalysisResult(
+        stage: _stage,
+        feedbackMessage: 'Keep curling up',
+        primaryAngle: hipAngle,
+        confidence: side.confidence,
+      );
     }
 
+    _resetStreaks();
     return PoseAnalysisResult(
       stage: _stage,
       feedbackMessage: _stage == ExerciseStage.activePhase
@@ -384,15 +508,11 @@ class ExercisePoseAnalyzer {
   PoseAnalysisResult _analyzePlank(Map<int, LandmarkPoint> byId) {
     final side = _bestVisibleSide(byId, requireArm: true);
     if (side == null) {
-      _stage = ExerciseStage.waitingForPose;
-      return const PoseAnalysisResult(
-        isHoldingForm: false,
-        stage: ExerciseStage.waitingForPose,
-        feedbackMessage: 'Show full body plank from side (hands to ankles)',
-      );
+      return _missingPose('Show full body plank from side (hands to ankles)');
     }
+    final qualityIssue = _validateSkeletonQuality(side);
+    if (qualityIssue != null) return qualityIssue;
 
-    _missingPoseFrames = 0;
     final bodyAngle = _smooth(calculateAngle(side.shoulder, side.hip, side.ankle));
     final kneeAngle = calculateAngle(side.hip, side.knee, side.ankle);
 
@@ -405,9 +525,10 @@ class ExercisePoseAnalyzer {
     final isHorizontal = _isHorizontalPosture(
       side.shoulder,
       side.ankle,
-      minHorizontalRatio: 0.8,
+      minHorizontalRatio: 0.50,
     );
     if (!isHorizontal) {
+      _holdConfirmStreak = 0;
       _stage = ExerciseStage.ready;
       return PoseAnalysisResult(
         isHoldingForm: false,
@@ -419,9 +540,10 @@ class ExercisePoseAnalyzer {
     }
 
     final isSupportedAboveMat =
-        shoulderLift >= math.max(12.0, upperArmLen * 0.35) &&
+        shoulderLift >= math.max(10.0, upperArmLen * 0.28) &&
         side.ankle.y >= side.shoulder.y;
     if (!isSupportedAboveMat) {
+      _holdConfirmStreak = 0;
       _stage = ExerciseStage.ready;
       return PoseAnalysisResult(
         isHoldingForm: false,
@@ -432,7 +554,9 @@ class ExercisePoseAnalyzer {
       );
     }
 
-    if (kneeAngle < 150.0 || _hasKneeOnFloor(side, supportPoint, shoulderLift)) {
+    if (kneeAngle < 132.0 ||
+        (kneeAngle < 164.0 && _hasKneeOnFloor(side, supportPoint, shoulderLift))) {
+      _holdConfirmStreak = 0;
       _stage = ExerciseStage.ready;
       return PoseAnalysisResult(
         isHoldingForm: false,
@@ -443,17 +567,29 @@ class ExercisePoseAnalyzer {
       );
     }
 
-    if (bodyAngle >= 145.0) {
-      _stage = ExerciseStage.holdGood;
+    if (bodyAngle >= 134.0) {
+      _holdConfirmStreak++;
+      if (_holdConfirmStreak >= confirmFramesRequired) {
+        _stage = ExerciseStage.holdGood;
+        return PoseAnalysisResult(
+          isHoldingForm: true,
+          stage: _stage,
+          feedbackMessage: 'Hold steady • Great plank form!',
+          primaryAngle: bodyAngle,
+          confidence: side.confidence,
+        );
+      }
+      _stage = ExerciseStage.ready;
       return PoseAnalysisResult(
-        isHoldingForm: true,
+        isHoldingForm: false,
         stage: _stage,
-        feedbackMessage: 'Hold steady • Great plank form!',
+        feedbackMessage: 'Hold steady • Checking plank form',
         primaryAngle: bodyAngle,
         confidence: side.confidence,
       );
     }
 
+    _holdConfirmStreak = 0;
     _stage = ExerciseStage.ready;
     return PoseAnalysisResult(
       isHoldingForm: false,
@@ -469,11 +605,14 @@ class ExercisePoseAnalyzer {
     if (side == null) {
       return _missingPose('Step back: full body must be visible');
     }
+    final qualityIssue = _validateSkeletonQuality(side);
+    if (qualityIssue != null) return qualityIssue;
 
-    final upright = _isUprightPosture(side.shoulder, side.ankle, minVerticalRatio: 0.7) &&
+    final upright = _isUprightPosture(side.shoulder, side.ankle, minVerticalRatio: 0.50) &&
         side.shoulder.y < side.hip.y &&
         side.hip.y < side.ankle.y;
     if (!upright) {
+      _resetStreaks();
       return PoseAnalysisResult(
         stage: _stage,
         feedbackMessage: 'Stand upright to begin lunges',
@@ -481,15 +620,27 @@ class ExercisePoseAnalyzer {
       );
     }
 
-    final left = _getTriplet(byId, leftHipId, leftKneeId, leftAnkleId);
-    final right = _getTriplet(byId, rightHipId, rightKneeId, rightAnkleId);
+    final left = _getTriplet(
+      byId,
+      leftHipId,
+      leftKneeId,
+      leftAnkleId,
+      thirdMinVisibility: minDistalVisibility,
+    );
+    final right = _getTriplet(
+      byId,
+      rightHipId,
+      rightKneeId,
+      rightAnkleId,
+      thirdMinVisibility: minDistalVisibility,
+    );
     final angles = <double>[
       if (left != null) calculateAngle(left.$1, left.$2, left.$3),
       if (right != null) calculateAngle(right.$1, right.$2, right.$3),
     ];
 
     final minKneeAngle = _smooth(angles.reduce(math.min));
-    final standingAllStraight = angles.every((a) => a >= 150.0);
+    final standingAllStraight = angles.every((a) => a >= 140.0);
     final hipYValues = <double>[
       if (left != null) left.$1.y,
       if (right != null) right.$1.y,
@@ -499,19 +650,32 @@ class ExercisePoseAnalyzer {
     final bodyHeight = (side.ankle.y - side.shoulder.y).abs();
 
     if (standingAllStraight) {
+      _downConfirmStreak = 0;
       _baselineHipY = avgHipY;
+      _baselineShoulderY = side.shoulder.y;
       _baselineBodyHeight = bodyHeight;
-      if (_stage == ExerciseStage.activePhase && _canTriggerRep(now)) {
-        _stage = ExerciseStage.ready;
-        _lastRepAt = now;
+      if (_stage == ExerciseStage.activePhase) {
+        _upConfirmStreak++;
+        if (_upConfirmStreak >= confirmFramesRequired && _canTriggerRep(now)) {
+          _stage = ExerciseStage.ready;
+          _upConfirmStreak = 0;
+          _lastRepAt = now;
+          return PoseAnalysisResult(
+            repIncremented: true,
+            stage: _stage,
+            feedbackMessage: 'Lunge counted!',
+            primaryAngle: minKneeAngle,
+            confidence: side.confidence,
+          );
+        }
         return PoseAnalysisResult(
-          repIncremented: true,
           stage: _stage,
-          feedbackMessage: 'Lunge counted!',
+          feedbackMessage: 'Good lunge • Step back up!',
           primaryAngle: minKneeAngle,
           confidence: side.confidence,
         );
       }
+      _upConfirmStreak = 0;
       _stage = ExerciseStage.ready;
       return PoseAnalysisResult(
         stage: _stage,
@@ -521,11 +685,16 @@ class ExercisePoseAnalyzer {
       );
     }
 
-    if (minKneeAngle <= 115.0 && _stage == ExerciseStage.ready) {
+    if (minKneeAngle <= 128.0 && _stage == ExerciseStage.ready) {
+      _upConfirmStreak = 0;
       final hasHipDescended = _baselineHipY == null ||
           _baselineBodyHeight == null ||
-          (avgHipY - _baselineHipY!) >= _baselineBodyHeight! * 0.08;
-      if (!hasHipDescended) {
+          (avgHipY - _baselineHipY!) >= _baselineBodyHeight! * 0.05;
+      final hasShoulderDescended = _baselineShoulderY == null ||
+          _baselineBodyHeight == null ||
+          (side.shoulder.y - _baselineShoulderY!) >= _baselineBodyHeight! * 0.04;
+      if (!hasHipDescended || !hasShoulderDescended) {
+        _downConfirmStreak = 0;
         return PoseAnalysisResult(
           stage: _stage,
           feedbackMessage: 'Lower hips down into lunge',
@@ -533,15 +702,26 @@ class ExercisePoseAnalyzer {
           confidence: side.confidence,
         );
       }
-      _stage = ExerciseStage.activePhase;
+      _downConfirmStreak++;
+      if (_downConfirmStreak >= confirmFramesRequired) {
+        _stage = ExerciseStage.activePhase;
+        _downConfirmStreak = 0;
+        return PoseAnalysisResult(
+          stage: _stage,
+          feedbackMessage: 'Good lunge • Step back up!',
+          primaryAngle: minKneeAngle,
+          confidence: side.confidence,
+        );
+      }
       return PoseAnalysisResult(
         stage: _stage,
-        feedbackMessage: 'Good lunge • Step back up!',
+        feedbackMessage: 'Bend deeper into lunge',
         primaryAngle: minKneeAngle,
         confidence: side.confidence,
       );
     }
 
+    _resetStreaks();
     return PoseAnalysisResult(
       stage: _stage,
       feedbackMessage: _stage == ExerciseStage.activePhase
@@ -557,9 +737,12 @@ class ExercisePoseAnalyzer {
     if (side == null) {
       return _missingPose('Lie flat sideways: shoulders to ankles in frame');
     }
+    final qualityIssue = _validateSkeletonQuality(side);
+    if (qualityIssue != null) return qualityIssue;
 
     // Require lying back/flat torso on mat so standing front kicks don't count.
-    if (!_isHorizontalPosture(side.shoulder, side.hip, minHorizontalRatio: 0.75)) {
+    if (!_isHorizontalPosture(side.shoulder, side.hip, minHorizontalRatio: 0.50)) {
+      _resetStreaks();
       return PoseAnalysisResult(
         stage: _stage,
         feedbackMessage: 'Lie flat on mat for leg raises',
@@ -568,7 +751,8 @@ class ExercisePoseAnalyzer {
     }
 
     final kneeAngle = calculateAngle(side.hip, side.knee, side.ankle);
-    if (kneeAngle < 125.0) {
+    if (kneeAngle < 112.0) {
+      _resetStreaks();
       return PoseAnalysisResult(
         stage: _stage,
         feedbackMessage: 'Keep your legs straight',
@@ -579,8 +763,8 @@ class ExercisePoseAnalyzer {
     final hipAngle = _smooth(calculateAngle(side.shoulder, side.hip, side.ankle));
     return _evaluateCycleDownUp(
       angle: hipAngle,
-      upThreshold: 145.0,
-      downThreshold: 110.0,
+      upThreshold: 136.0,
+      downThreshold: 122.0,
       readyPrompt: 'Raise straight legs up',
       downPrompt: 'Hold & lower legs slowly',
       repDonePrompt: 'Leg raise counted!',
@@ -598,19 +782,35 @@ class ExercisePoseAnalyzer {
     required String repDonePrompt,
     required double confidence,
     required DateTime now,
+    bool canEnterDownPhase = true,
+    String? downBlockedPrompt,
+    VoidCallback? onReadyFrame,
   }) {
     if (angle >= upThreshold) {
-      if (_stage == ExerciseStage.activePhase && _canTriggerRep(now)) {
-        _stage = ExerciseStage.ready;
-        _lastRepAt = now;
+      _downConfirmStreak = 0;
+      onReadyFrame?.call();
+      if (_stage == ExerciseStage.activePhase) {
+        _upConfirmStreak++;
+        if (_upConfirmStreak >= confirmFramesRequired && _canTriggerRep(now)) {
+          _stage = ExerciseStage.ready;
+          _upConfirmStreak = 0;
+          _lastRepAt = now;
+          return PoseAnalysisResult(
+            repIncremented: true,
+            stage: _stage,
+            feedbackMessage: repDonePrompt,
+            primaryAngle: angle,
+            confidence: confidence,
+          );
+        }
         return PoseAnalysisResult(
-          repIncremented: true,
           stage: _stage,
-          feedbackMessage: repDonePrompt,
+          feedbackMessage: downPrompt,
           primaryAngle: angle,
           confidence: confidence,
         );
       }
+      _upConfirmStreak = 0;
       _stage = ExerciseStage.ready;
       return PoseAnalysisResult(
         stage: _stage,
@@ -621,15 +821,36 @@ class ExercisePoseAnalyzer {
     }
 
     if (angle <= downThreshold && _stage == ExerciseStage.ready) {
-      _stage = ExerciseStage.activePhase;
+      _upConfirmStreak = 0;
+      if (!canEnterDownPhase) {
+        _downConfirmStreak = 0;
+        return PoseAnalysisResult(
+          stage: _stage,
+          feedbackMessage: downBlockedPrompt ?? readyPrompt,
+          primaryAngle: angle,
+          confidence: confidence,
+        );
+      }
+      _downConfirmStreak++;
+      if (_downConfirmStreak >= confirmFramesRequired) {
+        _stage = ExerciseStage.activePhase;
+        _downConfirmStreak = 0;
+        return PoseAnalysisResult(
+          stage: _stage,
+          feedbackMessage: downPrompt,
+          primaryAngle: angle,
+          confidence: confidence,
+        );
+      }
       return PoseAnalysisResult(
         stage: _stage,
-        feedbackMessage: downPrompt,
+        feedbackMessage: readyPrompt,
         primaryAngle: angle,
         confidence: confidence,
       );
     }
 
+    _resetStreaks();
     return PoseAnalysisResult(
       stage: _stage,
       feedbackMessage:
@@ -639,15 +860,44 @@ class ExercisePoseAnalyzer {
     );
   }
 
+  PoseAnalysisResult? _validateSkeletonQuality(_SideBody side) {
+    if (side.confidence < minAverageConfidence) {
+      return _missingPose('Pose unclear • Keep full body clear in view');
+    }
+
+    final torsoLen = _distance(side.shoulder, side.hip);
+    final thighLen = _distance(side.hip, side.knee);
+    final refScale = torsoLen + thighLen;
+    if (torsoLen < 12.0 || refScale < 25.0) {
+      return _missingPose('Pose unclear • Keep full body clear in view');
+    }
+
+    if (_prevRefScale != null &&
+        (refScale < _prevRefScale! * 0.55 || refScale > _prevRefScale! * 1.75)) {
+      return _missingPose('Hold steady • Tracking recalibrating');
+    }
+
+    _prevRefScale = _prevRefScale == null
+        ? refScale
+        : (_prevRefScale! * 0.6) + (refScale * 0.4);
+    _missingPoseFrames = 0;
+    return null;
+  }
+
+  void _resetStreaks() {
+    _downConfirmStreak = 0;
+    _upConfirmStreak = 0;
+    _holdConfirmStreak = 0;
+  }
+
   PoseAnalysisResult _missingPose(String prompt) {
     _missingPoseFrames++;
-    if (_missingPoseFrames > 10) {
-      _stage = ExerciseStage.waitingForPose;
-      _smoothedAngle = null;
-      _baselineHipY = null;
-      _baselineBodyHeight = null;
+    _resetStreaks();
+    if (_missingPoseFrames > maxMissingFramesBeforeReset) {
+      _resetTrackingState();
     }
     return PoseAnalysisResult(
+      isHoldingForm: false,
       stage: ExerciseStage.waitingForPose,
       feedbackMessage: prompt,
     );
@@ -659,7 +909,7 @@ class ExercisePoseAnalyzer {
       _smoothedAngle = rawAngle;
       return rawAngle;
     }
-    _smoothedAngle = (0.5 * rawAngle) + (0.5 * _smoothedAngle!);
+    _smoothedAngle = (0.75 * rawAngle) + (0.25 * _smoothedAngle!);
     return _smoothedAngle!;
   }
 
@@ -765,24 +1015,30 @@ class ExercisePoseAnalyzer {
     if (requireArm && (elbow == null || wrist == null)) {
       return null;
     }
-    final requiredPoints = <LandmarkPoint>[
+    final corePoints = <LandmarkPoint>[
       shoulder,
       hip,
       knee,
+      if (requireArm) elbow!,
+    ];
+    final distalPoints = <LandmarkPoint>[
       ankle,
-      if (requireArm) ...[
-        elbow!,
-        wrist!,
-      ],
+      if (requireArm) wrist!,
     ];
 
     double minVis = 1.0;
     double sumVis = 0.0;
-    for (final pt in requiredPoints) {
+    for (final pt in corePoints) {
       if (pt.visibility < minVisibility) return null;
       if (pt.visibility < minVis) minVis = pt.visibility;
       sumVis += pt.visibility;
     }
+    for (final pt in distalPoints) {
+      if (pt.visibility < minDistalVisibility) return null;
+      if (pt.visibility < minVis) minVis = pt.visibility;
+      sumVis += pt.visibility;
+    }
+    final pointCount = corePoints.length + distalPoints.length;
 
     return _SideBody(
       shoulder: shoulder,
@@ -792,7 +1048,7 @@ class ExercisePoseAnalyzer {
       knee: knee,
       ankle: ankle,
       minVisibility: minVis,
-      confidence: sumVis / requiredPoints.length,
+      confidence: sumVis / pointCount,
     );
   }
 
@@ -800,15 +1056,17 @@ class ExercisePoseAnalyzer {
     Map<int, LandmarkPoint> byId,
     int aId,
     int bId,
-    int cId,
-  ) {
+    int cId, {
+    double? thirdMinVisibility,
+  }) {
     final a = byId[aId];
     final b = byId[bId];
     final c = byId[cId];
     if (a == null || b == null || c == null) return null;
+    final cMin = thirdMinVisibility ?? minVisibility;
     if (a.visibility < minVisibility ||
         b.visibility < minVisibility ||
-        c.visibility < minVisibility) {
+        c.visibility < cMin) {
       return null;
     }
     return (a, b, c);
