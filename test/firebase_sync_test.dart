@@ -447,5 +447,37 @@ void main() {
       expect(find.text('tono hardija'), findsNothing);
       expect(find.text('mahmud buah'), findsNothing);
     });
+
+    test('preserveLiveGroupState prevents stale user profile (streak 0) from overwriting live group streak and locks all members to group calendar day', () {
+      final groupStart = DateTime(2026, 12, 7, 10, 0);
+      final today = DateTime(2026, 12, 8, 19, 0); // Day 2 of group
+
+      // Stale users/{uid} document after logout/re-login: streakDays still 0 & day drifted to 3
+      final staleProfile = UserAccountProgress(
+        accountKey: 'leader_acc',
+        hasGroup: true,
+        inviteCode: 'WOK-777',
+        currentActiveDay: 3,
+        streakDays: 0,
+        groupBestStreakDays: 0,
+        isUserCompleted: false,
+        groupCreatedAt: groupStart,
+        lastCompletedDate: '2026-12-08',
+        lastQuotaResetMonth: '2026-12',
+      );
+
+      final merged = staleProfile.preserveLiveGroupState(
+        liveGroupStreakDays: 1,
+        liveGroupBestStreakDays: 1,
+        liveIsUserDoneToday: true,
+        now: today,
+      );
+
+      expect(merged.streakDays, 1);
+      expect(merged.groupBestStreakDays, 1);
+      expect(merged.isUserCompleted, isTrue);
+      // Group calendar day is strictly Day 2 for both leader & members (no drift to Day 3)
+      expect(merged.currentActiveDay, 2);
+    });
   });
 }

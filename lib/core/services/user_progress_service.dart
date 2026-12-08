@@ -193,14 +193,14 @@ class UserAccountProgress {
   }
 
   /// UC-08: Menghitung hari aktif program berdasarkan selisih hari ini dengan tanggal awal grup dibuat.
+  /// Di dalam grup, semua anggota selalu dikunci ke hari kalender grup yang sama agar tidak selisih hari.
   int computeEffectiveActiveDay({DateTime? now}) {
     final clampedStored = currentActiveDay.clamp(1, 30);
     if (!hasGroup || groupCreatedAt == null) return clampedStored;
     final ref = now ?? DateTime.now();
     final startDate = DateTime(groupCreatedAt!.year, groupCreatedAt!.month, groupCreatedAt!.day);
     final currentDate = DateTime(ref.year, ref.month, ref.day);
-    final elapsedDay = (currentDate.difference(startDate).inDays + 1).clamp(1, 30);
-    return elapsedDay > clampedStored ? elapsedDay : clampedStored;
+    return (currentDate.difference(startDate).inDays + 1).clamp(1, 30);
   }
 
   /// Menyelaraskan pergantian hari program (UC-08) untuk solo maupun grup,
@@ -214,6 +214,7 @@ class UserAccountProgress {
         ? computeEffectiveActiveDay(now: now)
         : currentActiveDay.clamp(1, 30);
     final bool dayAdvanced = effectiveDay > currentActiveDay;
+    final bool dayChanged = effectiveDay != currentActiveDay;
     final bool monthChanged =
         lastQuotaResetMonth != null && lastQuotaResetMonth != currentMonth;
 
@@ -231,7 +232,7 @@ class UserAccountProgress {
       }
     }
 
-    if (!dayAdvanced &&
+    if (!dayChanged &&
         !calendarDayChanged &&
         !missedPreviousDay &&
         !monthChanged &&
@@ -248,6 +249,23 @@ class UserAccountProgress {
       restoresLeft: monthChanged ? (isPro ? 5 : 3) : restoresLeft,
       lastQuotaResetMonth: currentMonth,
     );
+  }
+
+  /// Melindungi nilai streak & status grup yang live dari dokumen `groups/{code}`
+  /// agar snapshot `users/{uid}` yang lebih lama tidak menimpa angka streak kembali ke 0.
+  UserAccountProgress preserveLiveGroupState({
+    required int? liveGroupStreakDays,
+    required int? liveGroupBestStreakDays,
+    required bool? liveIsUserDoneToday,
+    DateTime? now,
+  }) {
+    if (!hasGroup) return this;
+    final merged = copyWith(
+      streakDays: liveGroupStreakDays ?? streakDays,
+      groupBestStreakDays: liveGroupBestStreakDays ?? groupBestStreakDays,
+      isUserCompleted: liveIsUserDoneToday ?? isUserCompleted,
+    );
+    return merged.syncForDate(now ?? DateTime.now());
   }
 
   int get totalWorkoutsCount =>

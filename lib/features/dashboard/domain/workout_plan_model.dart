@@ -24,6 +24,16 @@ class WorkoutDifficultySpec {
 
   int targetRepsForExercise(String exerciseName) {
     final lower = exerciseName.toLowerCase();
+    if (lower.contains('lunge')) {
+      switch (difficulty) {
+        case WorkoutDifficulty.beginner:
+          return 16; // 8 reps per leg
+        case WorkoutDifficulty.intermediate:
+          return 30; // 15 reps per leg
+        case WorkoutDifficulty.advanced:
+          return 40; // 20 reps per leg
+      }
+    }
     switch (difficulty) {
       case WorkoutDifficulty.beginner:
         if (lower.contains('squat') || lower.contains('sit-up') || lower.contains('situp') || lower.contains('leg')) {

@@ -40,6 +40,9 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   StreamSubscription<CloudGroupSnapshot?>? _groupCloudSub;
   String? _watchedGroupCode;
   List<GroupMemberItem>? _cloudMembers;
+  int? _cloudGroupStreakDays;
+  int? _cloudGroupBestStreakDays;
+  bool? _cloudIsUserDoneToday;
   bool? _cloudIsStreakRestoredToday;
   String? _cloudLastStreakIncrementDate;
   List<GroupActivityLogEntry> _cloudGroupLogs = const [];
@@ -165,7 +168,18 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     required UserAccountProgress progress,
     String? username,
   }) async {
-    await UserProgressService.saveProgress(progress);
+    final bool hasLiveWatchedGroup = progress.hasGroup &&
+        _watchedGroupCode != null &&
+        progress.inviteCode.trim().toUpperCase() == _watchedGroupCode;
+    final effectiveProgress = hasLiveWatchedGroup
+        ? progress.preserveLiveGroupState(
+            liveGroupStreakDays: _cloudGroupStreakDays,
+            liveGroupBestStreakDays: _cloudGroupBestStreakDays,
+            liveIsUserDoneToday: _cloudIsUserDoneToday,
+          )
+        : progress;
+
+    await UserProgressService.saveProgress(effectiveProgress);
     if (username != null && username.isNotEmpty) {
       await UserProgressService.saveUsername(_accountKey, username);
       final prefs = await SharedPreferences.getInstance();
@@ -173,7 +187,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     }
     if (!mounted) return;
     setState(() {
-      _userProgress = progress;
+      _userProgress = effectiveProgress;
       if (username != null && username.isNotEmpty) {
         _activeUserName = username;
       }
@@ -191,11 +205,17 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       _groupCloudSub = null;
       _watchedGroupCode = null;
       if (_cloudMembers != null ||
+          _cloudGroupStreakDays != null ||
+          _cloudGroupBestStreakDays != null ||
+          _cloudIsUserDoneToday != null ||
           _cloudIsStreakRestoredToday != null ||
           _cloudLastStreakIncrementDate != null ||
           _cloudGroupLogs.isNotEmpty) {
         setState(() {
           _cloudMembers = null;
+          _cloudGroupStreakDays = null;
+          _cloudGroupBestStreakDays = null;
+          _cloudIsUserDoneToday = null;
           _cloudIsStreakRestoredToday = null;
           _cloudLastStreakIncrementDate = null;
           _cloudGroupLogs = const [];
@@ -237,6 +257,9 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     if (!mounted) return;
     setState(() {
       _cloudMembers = null;
+      _cloudGroupStreakDays = null;
+      _cloudGroupBestStreakDays = null;
+      _cloudIsUserDoneToday = null;
       _cloudIsStreakRestoredToday = null;
       _cloudLastStreakIncrementDate = null;
       _cloudGroupLogs = const [];
@@ -273,6 +296,9 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       await _updateUserProgress(kickedProgress);
       if (!mounted) return;
       setState(() {
+        _cloudGroupStreakDays = null;
+        _cloudGroupBestStreakDays = null;
+        _cloudIsUserDoneToday = null;
         _cloudGroupLogs = const [];
       });
       ScaffoldMessenger.of(context).showSnackBar(
@@ -304,6 +330,9 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     final currentMember = group.members.where((m) => m.uid == uid).firstOrNull;
     final bool isDoneInGroupToday = currentMember?.isDoneOn(todayKey) ?? false;
     final syncedStreak = group.effectiveStreakForDate(now);
+    final syncedBest = group.bestStreakDays > syncedStreak
+        ? group.bestStreakDays
+        : syncedStreak;
     if (group.streakDays > 0 && syncedStreak == 0) {
       unawaited(
         FirebaseSyncService.instance.resetGroupStreakIfMissed(
@@ -322,16 +351,34 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       workoutDifficulty: group.workoutDifficulty,
       groupCreatedAt: group.createdAt ?? _userProgress.groupCreatedAt,
       streakDays: syncedStreak,
-      groupBestStreakDays:
-          group.bestStreakDays > syncedStreak ? group.bestStreakDays : syncedStreak,
+      groupBestStreakDays: syncedBest,
       isUserCompleted: isDoneInGroupToday,
     ).syncForDate(now);
 
+    final needsCloudUserSync =
+        updated.streakDays != _userProgress.streakDays ||
+        updated.groupBestStreakDays != _userProgress.groupBestStreakDays ||
+        updated.currentActiveDay != _userProgress.currentActiveDay ||
+        updated.isUserCompleted != _userProgress.isUserCompleted;
+
     await UserProgressService.saveProgress(updated);
+    if (needsCloudUserSync) {
+      unawaited(
+        FirebaseSyncService.instance.saveUserProfile(
+          uid: uid,
+          progress: updated,
+          username: _activeUserName,
+          email: widget.userEmail,
+        ),
+      );
+    }
     if (!mounted) return;
     setState(() {
       _userProgress = updated;
       _cloudMembers = mappedMembers;
+      _cloudGroupStreakDays = syncedStreak;
+      _cloudGroupBestStreakDays = syncedBest;
+      _cloudIsUserDoneToday = isDoneInGroupToday;
       _cloudIsStreakRestoredToday = group.isRestoredOn(todayKey);
       _cloudLastStreakIncrementDate = group.lastStreakIncrementDate;
       _cloudGroupLogs = group.activityLogs;
@@ -456,25 +503,35 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     int durationSeconds,
     int totalReps,
   ) async {
-    final todayKey = UserAccountProgress.dateKeyFor(DateTime.now());
+    final now = DateTime.now();
+    final todayKey = UserAccountProgress.dateKeyFor(now);
     final currentPersonal = _effectivePersonalStreak;
     final bool alreadyCompletedToday =
         _userProgress.isUserCompleted || _userProgress.lastCompletedDate == todayKey;
     final newPersonalStreak = alreadyCompletedToday
         ? (currentPersonal > 0 ? currentPersonal : 1)
         : currentPersonal + 1;
+    final int currentActiveStreak = _userProgress.hasGroup
+        ? (_cloudGroupStreakDays ?? _userProgress.streakDays)
+        : _userProgress.streakDays;
     final newGroupOrActiveStreak = alreadyCompletedToday
-        ? _userProgress.streakDays
-        : (_userProgress.hasGroup ? _userProgress.streakDays : newPersonalStreak);
-    final int nextActiveDay = plan.dayNumber >= _userProgress.currentActiveDay
-        ? (plan.dayNumber < 30 ? plan.dayNumber + 1 : 30)
-        : _userProgress.currentActiveDay;
+        ? currentActiveStreak
+        : (_userProgress.hasGroup ? currentActiveStreak : newPersonalStreak);
+    // Di dalam grup, hari aktif selalu dikunci ke hari kalender grup agar seluruh anggota sama
+    // dan melakukan 2x workout di hari yang sama tidak memajukan hari program.
+    final int nextActiveDay = _userProgress.hasGroup
+        ? _userProgress.computeEffectiveActiveDay(now: now)
+        : (alreadyCompletedToday
+            ? _userProgress.currentActiveDay
+            : (plan.dayNumber >= _userProgress.currentActiveDay
+                ? (plan.dayNumber < 30 ? plan.dayNumber + 1 : 30)
+                : _userProgress.currentActiveDay));
 
     final entry = WorkoutHistoryEntry(
       dayNumber: plan.dayNumber,
       category: plan.category,
       exerciseNames: plan.exerciseNames,
-      completedAt: DateTime.now(),
+      completedAt: now,
       durationSeconds: durationSeconds,
       totalReps: totalReps,
       isRestDay: plan.isRestDay,
@@ -1046,7 +1103,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
           clearCooldown: true,
           isUserCompleted: false,
           personalStreakDays: savedPersonal,
-        );
+        ).syncForDate(DateTime.now());
         await _updateUserProgress(updated);
         if (!mounted) return null;
         _navigateToTab(1);
@@ -1182,6 +1239,9 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     await _updateUserProgress(updated);
     if (mounted) {
       setState(() {
+        _cloudGroupStreakDays = null;
+        _cloudGroupBestStreakDays = null;
+        _cloudIsUserDoneToday = null;
         _cloudGroupLogs = const [];
       });
     }
@@ -1308,20 +1368,29 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
               ),
             ])
         : null;
+    final int effectiveStreakDays = _userProgress.hasGroup
+        ? (_cloudGroupStreakDays ?? _userProgress.streakDays)
+        : _userProgress.streakDays;
     final int? effectiveBestStreak = _userProgress.hasGroup
-        ? (_userProgress.groupBestStreakDays > _userProgress.streakDays
-            ? _userProgress.groupBestStreakDays
-            : _userProgress.streakDays)
+        ? ((_cloudGroupBestStreakDays ?? _userProgress.groupBestStreakDays) >
+                effectiveStreakDays
+            ? (_cloudGroupBestStreakDays ?? _userProgress.groupBestStreakDays)
+            : effectiveStreakDays)
         : null;
+    final bool effectiveIsUserCompleted = _userProgress.hasGroup
+        ? (_cloudIsUserDoneToday ?? _userProgress.isUserCompleted)
+        : _userProgress.isUserCompleted;
 
     final List<Widget> screens = [
       DashboardScreen(
         userName: _activeUserName,
         currentActiveDay: _userProgress.currentActiveDay,
-        streakDays: _userProgress.streakDays,
-        isUserCompleted: _userProgress.isUserCompleted,
-        isCurrentDayCompleted: _userProgress.currentActiveDay >= 30 &&
-            _userProgress.workoutHistory.any((e) => e.dayNumber == 30),
+        streakDays: effectiveStreakDays,
+        isUserCompleted: effectiveIsUserCompleted,
+        isCurrentDayCompleted: _userProgress.hasGroup
+            ? effectiveIsUserCompleted
+            : (_userProgress.currentActiveDay >= 30 &&
+                _userProgress.workoutHistory.any((e) => e.dayNumber == 30)),
         hasGroup: _userProgress.hasGroup,
         groupName: _userProgress.groupName,
         isLeader: _userProgress.isLeader,
@@ -1333,7 +1402,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
                     _cloudMembers!.every((m) => m.isDone)) ||
                 (_cloudIsStreakRestoredToday ?? false)),
         onToggleWorkout: _onToggleWorkout,
-        onAdvanceDay: _onAdvanceDay,
+        onAdvanceDay: _userProgress.hasGroup ? null : _onAdvanceDay,
         onViewGroup: _switchToGroupTab,
         onJoinGroupTap: () => _showJoinGroupModal(context),
         onCreateGroupTap: () => _showCreateGroupModal(context),
@@ -1344,8 +1413,8 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       GroupScreen(
         userName: _activeUserName,
         currentActiveDay: _userProgress.currentActiveDay,
-        streakDays: _userProgress.streakDays,
-        isUserCompleted: _userProgress.isUserCompleted,
+        streakDays: effectiveStreakDays,
+        isUserCompleted: effectiveIsUserCompleted,
         hasGroup: _userProgress.hasGroup,
         groupName: _userProgress.groupName,
         isLeader: _userProgress.isLeader,

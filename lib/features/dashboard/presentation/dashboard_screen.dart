@@ -138,8 +138,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
         ? WorkoutPlanRepository.plan30Days[activeIndex]
         : null;
 
-    if (_isActiveDayDone && widget.onAdvanceDay != null) {
-      _showWorkoutOptionsDialog();
+    if (_isActiveDayDone && (widget.onAdvanceDay != null || widget.hasGroup)) {
+      _showWorkoutOptionsDialog(plan);
     } else if (plan != null && plan.isRestDay) {
       _showRestDayDialog(plan);
     } else if (plan != null) {
@@ -394,7 +394,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
-  void _showWorkoutOptionsDialog() {
+  void _showWorkoutOptionsDialog([WorkoutDayPlan? plan]) {
+    final bool isGroupSynced = widget.hasGroup && widget.onAdvanceDay == null;
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
@@ -407,13 +408,17 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ],
         ),
         content: Text(
-          widget.currentActiveDay < 30
-              ? 'Day ${widget.currentActiveDay} workout completed! Ready to advance to Day ${widget.currentActiveDay + 1} or mark as undone?'
-              : 'Congratulations! You have completed the entire 30-day StreakWok program!',
+          isGroupSynced
+              ? (widget.currentActiveDay < 30
+                  ? 'Day ${widget.currentActiveDay} group workout completed today! Day ${widget.currentActiveDay + 1} unlocks automatically tomorrow for all members.'
+                  : 'Congratulations! Your group has completed the entire 30-day StreakWok program!')
+              : (widget.currentActiveDay < 30
+                  ? 'Day ${widget.currentActiveDay} workout completed! Ready to advance to Day ${widget.currentActiveDay + 1} or mark as undone?'
+                  : 'Congratulations! You have completed the entire 30-day StreakWok program!'),
           style: const TextStyle(fontSize: 14, color: Color(0xFF4B5563)),
         ),
         actions: [
-          if (widget.onRecordWorkoutSession == null)
+          if (!isGroupSynced && widget.onRecordWorkoutSession == null)
             TextButton(
               onPressed: () {
                 Navigator.pop(context);
@@ -426,7 +431,20 @@ class _DashboardScreenState extends State<DashboardScreen> {
               onPressed: () => Navigator.pop(context),
               child: const Text('Close', style: TextStyle(color: Color(0xFF6B7280))),
             ),
-          if (widget.currentActiveDay < 30)
+          if (isGroupSynced && plan != null && !plan.isRestDay)
+            ElevatedButton(
+              onPressed: () {
+                Navigator.pop(context);
+                _startInteractiveWorkoutSession(plan);
+              },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF00D09E),
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+              child: const Text('Practice Again'),
+            )
+          else if (!isGroupSynced && widget.currentActiveDay < 30)
             ElevatedButton(
               onPressed: () {
                 Navigator.pop(context);

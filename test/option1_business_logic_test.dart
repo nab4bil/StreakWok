@@ -243,5 +243,33 @@ void main() {
 
       expect(find.textContaining('Grup sudah penuh'), findsOneWidget);
     });
+
+    testWidgets('Lunges doubles target reps per leg (16/30/40) and displays per-leg indicator', (tester) async {
+      expect(WorkoutDifficultySpec.beginnerSpec.targetRepsForExercise('Lunges'), 16);
+      expect(WorkoutDifficultySpec.intermediateSpec.targetRepsForExercise('Lunges'), 30);
+      expect(WorkoutDifficultySpec.advancedSpec.targetRepsForExercise('Lunges'), 40);
+
+      const plan = WorkoutDayPlan(
+        dayNumber: 2,
+        isRestDay: false,
+        category: 'Lower & Core',
+        exerciseNames: ['Lunges'],
+      );
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: WorkoutSessionScreen(
+            dayPlan: plan,
+            userName: 'Tester',
+            difficulty: 'Beginner',
+            enableLiveCamera: false,
+          ),
+        ),
+      );
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(find.text('/ 16 Reps (8/leg)'), findsOneWidget);
+    });
   });
 }

@@ -160,6 +160,9 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
   List<LandmarkPoint> _latestLandmarks = const [];
   Size _latestImageSize = Size.zero;
   String _poseFeedback = 'Show full body in camera view';
+  ExerciseStage _poseStage = ExerciseStage.waitingForPose;
+  bool _repJustCountedFlash = false;
+  Timer? _repFlashTimer;
   bool _isHoldingPlankForm = false;
   bool _multiplePeopleDetected = false;
   bool _showDebugManualControls = false;
@@ -229,6 +232,7 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
     _countdownTimer?.cancel();
     _workoutTimer?.cancel();
     _restTimer?.cancel();
+    _repFlashTimer?.cancel();
     _pulseController.dispose();
     _skeletonAnimController.dispose();
     unawaited(_disposeCameraPipeline());
@@ -344,11 +348,14 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
     _poseDetector?.resetTracking();
     _landmarkSmoother.reset();
     _poseAnalyzer.resetSessionState();
+    _repFlashTimer?.cancel();
     _skeletonAnimController.value = 1.0;
     setState(() {
       _previousLandmarks = const [];
       _latestLandmarks = const [];
       _latestImageSize = Size.zero;
+      _poseStage = ExerciseStage.waitingForPose;
+      _repJustCountedFlash = false;
       _isHoldingPlankForm = false;
       _multiplePeopleDetected = false;
       _lastPlankHoldAt = null;
@@ -450,6 +457,7 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
         _latestLandmarks = smoothedResult.landmarks;
         _latestImageSize = converted.uprightImageSize;
         _poseFeedback = analysis.feedbackMessage;
+        _poseStage = analysis.stage;
         _isHoldingPlankForm = analysis.isHoldingForm;
         _multiplePeopleDetected = poseResult.detectedPersonCount > 1;
         _lastPlankHoldAt = analysis.isHoldingForm ? now : null;
@@ -464,6 +472,7 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
 
       if (analysis.repIncremented && !_isTimedExercise) {
         HapticFeedback.lightImpact();
+        _triggerRepCountedFlash();
         _incrementRep();
       }
     } catch (_) {
@@ -529,6 +538,9 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
     } else if (_difficultySpec != null) {
       _isTimedExercise = false;
       _targetReps = _difficultySpec!.targetRepsForExercise(_currentExerciseName);
+    } else if (name.contains('lunge')) {
+      _isTimedExercise = false;
+      _targetReps = 24;
     } else if (name.contains('squat') || name.contains('sit-up') || name.contains('leg raises')) {
       _isTimedExercise = false;
       _targetReps = 15;
@@ -539,6 +551,9 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
     _currentReps = 0;
     _previousLandmarks = const [];
     _latestLandmarks = const [];
+    _poseStage = ExerciseStage.waitingForPose;
+    _repJustCountedFlash = false;
+    _repFlashTimer?.cancel();
     _isHoldingPlankForm = false;
     _multiplePeopleDetected = false;
     _lastPlankHoldAt = null;
@@ -1381,25 +1396,78 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
     );
   }
 
-  Widget _buildPoseFeedbackPill({double maxWidth = 215}) {
-    final pill = Container(
+  void _triggerRepCountedFlash() {
+    _repFlashTimer?.cancel();
+    if (!mounted || _isDisposed) return;
+    setState(() {
+      _repJustCountedFlash = true;
+    });
+    _repFlashTimer = Timer(const Duration(milliseconds: 550), () {
+      if (!mounted || _isDisposed) return;
+      setState(() {
+        _repJustCountedFlash = false;
+      });
+    });
+  }
+
+  Widget _buildPoseFeedbackPill({double maxWidth = 230}) {
+    final bool isTargetReached = _repJustCountedFlash ||
+        _poseStage == ExerciseStage.activePhase ||
+        _poseStage == ExerciseStage.holdGood ||
+        _isHoldingPlankForm;
+
+    final pill = AnimatedContainer(
+      key: const Key('pose_feedback_pill'),
+      duration: const Duration(milliseconds: 140),
+      curve: Curves.easeOut,
       constraints: BoxConstraints(maxWidth: maxWidth),
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.9),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: AppColors.border),
+      padding: EdgeInsets.symmetric(
+        horizontal: isTargetReached ? 12 : 10,
+        vertical: isTargetReached ? 7 : 6,
       ),
-      child: Text(
-        _primaryAngle != null
-            ? '$_poseFeedback (${_primaryAngle!.round()}°)'
-            : _poseFeedback,
-        style: TextStyle(
-          color:
-              _isHoldingPlankForm ? const Color(0xFF007A58) : AppColors.textMain,
-          fontSize: 11,
-          fontWeight: FontWeight.w700,
+      decoration: BoxDecoration(
+        color: isTargetReached
+            ? const Color(0xFF00C48C)
+            : Colors.white.withValues(alpha: 0.92),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: isTargetReached ? const Color(0xFF008F67) : AppColors.border,
+          width: isTargetReached ? 2.0 : 1.0,
         ),
+        boxShadow: isTargetReached
+            ? [
+                BoxShadow(
+                  color: const Color(0xFF00D09E).withValues(alpha: 0.45),
+                  blurRadius: 10,
+                  offset: const Offset(0, 2),
+                ),
+              ]
+            : null,
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (isTargetReached) ...[
+            const Icon(
+              Icons.check_circle_rounded,
+              color: Colors.white,
+              size: 16,
+            ),
+            const SizedBox(width: 6),
+          ],
+          Flexible(
+            child: Text(
+              _primaryAngle != null
+                  ? '$_poseFeedback (${_primaryAngle!.round()}°)'
+                  : _poseFeedback,
+              style: TextStyle(
+                color: isTargetReached ? Colors.white : AppColors.textMain,
+                fontSize: isTargetReached ? 12.5 : 11.5,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ),
+        ],
       ),
     );
 
@@ -1587,7 +1655,9 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
                   ),
                   const SizedBox(width: 8),
                   Text(
-                    '/ $_targetReps Reps',
+                    _currentExerciseName.toLowerCase().contains('lunge')
+                        ? '/ $_targetReps Reps (${_targetReps ~/ 2}/leg)'
+                        : '/ $_targetReps Reps',
                     style: const TextStyle(
                       color: AppColors.textMuted,
                       fontSize: 16,
