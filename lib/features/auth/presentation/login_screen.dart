@@ -74,7 +74,15 @@ class _LoginScreenState extends State<LoginScreen> {
         );
         if (cloudProfile.exists) {
           if (cloudProfile.progress != null) {
-            await UserProgressService.saveProgress(cloudProfile.progress!);
+            var loadedCloud = cloudProfile.progress!;
+            if ((loadedCloud.profilePhoto == null ||
+                    loadedCloud.profilePhoto!.isEmpty) &&
+                googleUser.photoUrl != null &&
+                googleUser.photoUrl!.isNotEmpty) {
+              loadedCloud =
+                  loadedCloud.copyWith(profilePhoto: googleUser.photoUrl);
+            }
+            await UserProgressService.saveProgress(loadedCloud);
           }
           if (cloudProfile.username != null &&
               cloudProfile.username!.isNotEmpty) {
@@ -571,6 +579,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                   isUserCompleted: false,
                                   hasGroup: false,
                                   workoutDifficulty: selectedDifficulty,
+                                  profilePhoto: googleUser.photoUrl,
                                 );
                                 await UserProgressService.saveProgress(
                                   initialProgress,

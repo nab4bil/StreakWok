@@ -130,7 +130,12 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     if (!mounted) return;
 
     if (cloudProfile.exists && cloudProfile.progress != null) {
-      final synced = cloudProfile.progress!.syncForDate(DateTime.now());
+      var synced = cloudProfile.progress!.syncForDate(DateTime.now());
+      if ((synced.profilePhoto == null || synced.profilePhoto!.isEmpty) &&
+          user.photoURL != null &&
+          user.photoURL!.isNotEmpty) {
+        synced = synced.copyWith(profilePhoto: user.photoURL);
+      }
       await _applyCloudUserSnapshot(
         progress: synced,
         username: cloudProfile.username,
@@ -144,6 +149,13 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         );
       }
     } else if (cloudProfile.errorMessage == null) {
+      if ((_userProgress.profilePhoto == null ||
+              _userProgress.profilePhoto!.isEmpty) &&
+          user.photoURL != null &&
+          user.photoURL!.isNotEmpty) {
+        final seeded = _userProgress.copyWith(profilePhoto: user.photoURL);
+        await _updateUserProgress(seeded);
+      }
       await sync.saveUserProfile(
         uid: user.uid,
         progress: _userProgress,
@@ -321,6 +333,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
             isLeader: m.isLeader,
             isCurrentUser: m.uid == uid,
             isDone: m.isDoneOn(todayKey),
+            profilePhoto: m.profilePhoto,
           ),
         )
         .toList();
@@ -432,8 +445,26 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
           userName: newName,
           isCompletedToday: _userProgress.isUserCompleted,
           currentActiveDay: _userProgress.currentActiveDay,
+          profilePhoto: _userProgress.profilePhoto,
         );
       }
+    }
+  }
+
+  Future<void> _handlePhotoChanged(String? newPhoto) async {
+    final trimmed = newPhoto?.trim();
+    final updated = (trimmed != null && trimmed.isNotEmpty)
+        ? _userProgress.copyWith(profilePhoto: trimmed)
+        : _userProgress.copyWith(clearProfilePhoto: true);
+    await _updateUserProgress(updated);
+
+    final uid = _firebaseUid;
+    if (uid != null && updated.hasGroup) {
+      await FirebaseSyncService.instance.updateGroupMemberPhoto(
+        inviteCode: updated.inviteCode,
+        uid: uid,
+        profilePhoto: updated.profilePhoto,
+      );
     }
   }
 
@@ -1081,6 +1112,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         userName: _activeUserName,
         isUserCompleted: false,
         currentActiveDay: _userProgress.currentActiveDay,
+        profilePhoto: _userProgress.profilePhoto,
       );
       if (res.success && res.group != null) {
         await _onCloudGroupSnapshot(res.group!, uid);
@@ -1145,6 +1177,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         capacity: capacity,
         isUserCompleted: false,
         streakDays: 0,
+        profilePhoto: _userProgress.profilePhoto,
       );
       if (res.success && res.group != null) {
         final updated = _userProgress.copyWith(
@@ -1350,6 +1383,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
                 isLeader: _userProgress.isLeader,
                 isCurrentUser: true,
                 isDone: _userProgress.isUserCompleted,
+                profilePhoto: _userProgress.profilePhoto,
               ),
             ])
         : null;
@@ -1448,12 +1482,15 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       ProfileScreen(
         userName: _activeUserName,
         userEmail: widget.userEmail,
+        profilePhoto: _userProgress.profilePhoto,
+        googlePhotoUrl: FirebaseSyncService.instance.currentUser?.photoURL,
         hasGroup: _userProgress.hasGroup,
         groupName: _userProgress.groupName,
         isPro: _userProgress.isPro,
         restoresLeft: _userProgress.restoresLeft,
         onUpgradePro: _handleUpgradePro,
         onNameChanged: _handleNameChanged,
+        onPhotoChanged: _handlePhotoChanged,
       ),
     ];
 

@@ -479,5 +479,48 @@ void main() {
       // Group calendar day is strictly Day 2 for both leader & members (no drift to Day 3)
       expect(merged.currentActiveDay, 2);
     });
+
+    test('UserAccountProgress, UserProgressService, and CloudGroupMember persist and clear profilePhoto cleanly', () async {
+      const samplePhoto = 'data:image/jpeg;base64,/9j/4AAQSkZJRg==';
+      final accountKey = UserProgressService.getAccountKey(email: 'foto@streakwok.id');
+
+      final saved = UserAccountProgress(
+        accountKey: accountKey,
+        profilePhoto: samplePhoto,
+      );
+      await UserProgressService.saveProgress(saved);
+
+      final loaded = await UserProgressService.loadProgress(accountKey);
+      expect(loaded.profilePhoto, samplePhoto);
+
+      final decodedCloud = UserAccountProgress.fromMap(
+        accountKey,
+        loaded.toMap(username: 'foto_user'),
+      );
+      expect(decodedCloud.profilePhoto, samplePhoto);
+
+      final cleared = loaded.copyWith(clearProfilePhoto: true);
+      await UserProgressService.saveProgress(cleared);
+      final reloadedCleared = await UserProgressService.loadProgress(accountKey);
+      expect(reloadedCleared.profilePhoto, isNull);
+
+      final cloudGroup = CloudGroupSnapshot.fromMap('WOK-999', {
+        'inviteCode': 'WOK-999',
+        'groupName': 'Foto Squad',
+        'leaderUid': 'u1',
+        'workoutDifficulty': 'Intermediate',
+        'maxMembers': 4,
+        'streakDays': 0,
+        'members': {
+          'u1': {
+            'name': 'ihyal',
+            'initials': 'IH',
+            'isLeader': true,
+            'profilePhoto': samplePhoto,
+          },
+        },
+      });
+      expect(cloudGroup.members.first.profilePhoto, samplePhoto);
+    });
   });
 }

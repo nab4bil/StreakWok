@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/navigation/slide_page_route.dart';
 import '../../../core/services/user_progress_service.dart';
+import '../../../core/widgets/user_avatar.dart';
 import '../../dashboard/domain/workout_plan_model.dart';
 import '../../profile/presentation/upgrade_pro_sheet.dart';
 import 'group_history_screen.dart';
@@ -98,6 +99,7 @@ class GroupMemberItem {
   final bool isLeader;
   final bool isDone;
   final bool isCurrentUser;
+  final String? profilePhoto;
 
   GroupMemberItem({
     required this.id,
@@ -107,6 +109,7 @@ class GroupMemberItem {
     required this.isLeader,
     required this.isDone,
     this.isCurrentUser = false,
+    this.profilePhoto,
   });
 }
 
@@ -562,17 +565,11 @@ class _GroupScreenState extends State<GroupScreen>
                             Expanded(
                               child: Row(
                                 children: [
-                                  CircleAvatar(
-                                    radius: 18,
-                                    backgroundColor: const Color(0xFF00D09E),
-                                    child: Text(
-                                      member.initials,
-                                      style: const TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w700,
-                                        color: Colors.white,
-                                      ),
-                                    ),
+                                  UserAvatar(
+                                    size: 36,
+                                    fontSize: 12,
+                                    photoSource: member.profilePhoto,
+                                    fallbackText: member.initials,
                                   ),
                                   const SizedBox(width: 12),
                                   Expanded(
@@ -1533,6 +1530,7 @@ class _GroupScreenState extends State<GroupScreen>
                                       height: 12, color: Color(0xFFF1F5F3)),
                                 _buildMemberRow(
                                   initials: _members[i].initials,
+                                  profilePhoto: _members[i].profilePhoto,
                                   name: _members[i].name,
                                   role: _members[i].role,
                                   isLeader: _members[i].isLeader,
@@ -2203,6 +2201,7 @@ class _GroupScreenState extends State<GroupScreen>
 
   Widget _buildMemberRow({
     required String initials,
+    String? profilePhoto,
     required String name,
     required String role,
     required bool isLeader,
@@ -2215,25 +2214,17 @@ class _GroupScreenState extends State<GroupScreen>
         Expanded(
           child: Row(
             children: [
-              Container(
-                width: 38,
-                height: 38,
-                decoration: BoxDecoration(
-                  color: isPending
-                      ? const Color(0xFFF3F4F6)
-                      : const Color(0xFF00D09E),
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: Center(
-                  child: Text(
-                    initials,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      color: isPending ? const Color(0xFF6B7280) : Colors.white,
-                    ),
-                  ),
-                ),
+              UserAvatar(
+                size: 38,
+                borderRadius: 14,
+                fontSize: 13,
+                photoSource: profilePhoto,
+                fallbackText: initials,
+                backgroundColor: isPending
+                    ? const Color(0xFFF3F4F6)
+                    : const Color(0xFF00D09E),
+                foregroundColor:
+                    isPending ? const Color(0xFF6B7280) : Colors.white,
               ),
               const SizedBox(width: 10),
               Expanded(

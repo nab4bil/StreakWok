@@ -145,6 +145,7 @@ class UserAccountProgress {
   final String? lastCompletedDate;
   final int personalStreakDays;
   final int groupBestStreakDays;
+  final String? profilePhoto;
 
   const UserAccountProgress({
     required this.accountKey,
@@ -167,6 +168,7 @@ class UserAccountProgress {
     this.lastCompletedDate,
     this.personalStreakDays = 0,
     this.groupBestStreakDays = 0,
+    this.profilePhoto,
   });
 
   static String monthKeyFor(DateTime date) =>
@@ -300,6 +302,8 @@ class UserAccountProgress {
     bool clearLastCompletedDate = false,
     int? personalStreakDays,
     int? groupBestStreakDays,
+    String? profilePhoto,
+    bool clearProfilePhoto = false,
   }) {
     return UserAccountProgress(
       accountKey: accountKey ?? this.accountKey,
@@ -325,6 +329,8 @@ class UserAccountProgress {
           : (lastCompletedDate ?? this.lastCompletedDate),
       personalStreakDays: personalStreakDays ?? this.personalStreakDays,
       groupBestStreakDays: groupBestStreakDays ?? this.groupBestStreakDays,
+      profilePhoto:
+          clearProfilePhoto ? null : (profilePhoto ?? this.profilePhoto),
     );
   }
 
@@ -350,6 +356,7 @@ class UserAccountProgress {
         'groupCreatedAt': groupCreatedAt?.toIso8601String(),
         'lastQuotaResetMonth': lastQuotaResetMonth,
         'lastCompletedDate': lastCompletedDate,
+        'profilePhoto': profilePhoto,
         'workoutHistory': workoutHistory.map((e) => e.toJson()).toList(),
       };
 
@@ -371,6 +378,7 @@ class UserAccountProgress {
 
     final cooldownRaw = map['cooldownUntil'] as String?;
     final groupCreatedRaw = map['groupCreatedAt'] as String?;
+    final rawPhoto = (map['profilePhoto'] as String?)?.trim();
 
     return UserAccountProgress(
       accountKey: accountKey,
@@ -398,6 +406,8 @@ class UserAccountProgress {
           (map['personalStreakDays'] as num?)?.toInt() ?? 0,
       groupBestStreakDays:
           (map['groupBestStreakDays'] as num?)?.toInt() ?? 0,
+      profilePhoto:
+          (rawPhoto != null && rawPhoto.isNotEmpty) ? rawPhoto : null,
     );
   }
 }
@@ -494,6 +504,7 @@ class UserProgressService {
             prefs.getInt('progress_${accountKey}_personal_streak_days') ?? 0,
         groupBestStreakDays:
             prefs.getInt('progress_${accountKey}_group_best_streak_days') ?? 0,
+        profilePhoto: prefs.getString('progress_${accountKey}_profile_photo'),
       );
       _memoryCache[accountKey] = loaded;
       return loaded;
@@ -568,6 +579,15 @@ class UserProgressService {
       );
     } else {
       await prefs.remove('progress_${key}_last_completed_date');
+    }
+
+    if (progress.profilePhoto != null && progress.profilePhoto!.isNotEmpty) {
+      await prefs.setString(
+        'progress_${key}_profile_photo',
+        progress.profilePhoto!,
+      );
+    } else {
+      await prefs.remove('progress_${key}_profile_photo');
     }
 
     await prefs.setString(

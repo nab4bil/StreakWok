@@ -1,6 +1,9 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:streakwok/core/widgets/user_avatar.dart';
+import 'package:streakwok/features/group/presentation/group_screen.dart';
 import 'package:streakwok/features/profile/presentation/profile_screen.dart';
 
 void main() {
@@ -286,6 +289,76 @@ void main() {
       expect(prefs.getString('user_email'), isNull);
       expect(prefs.getString('user_id'), isNull);
       expect(find.text('Continue with Google'), findsOneWidget);
+    });
+
+    testWidgets('7. ProfileScreen renders base64 photo, opens Profile Photo sheet, and GroupScreen shows member avatar photo', (WidgetTester tester) async {
+      // Valid 1x1 PNG encoded into compact base64 data URI
+      final tinyPngBytes = base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=',
+      );
+      final encodedPhoto = UserAvatar.encodeDataUri(tinyPngBytes);
+      expect(UserAvatar.decodePhotoBytes(encodedPhoto), isNotNull);
+      expect(UserAvatar.decodePhotoBytes('not-valid-%%%'), isNull);
+
+      String? latestPhoto = encodedPhoto;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ProfileScreen(
+            userName: 'ihyal',
+            profilePhoto: latestPhoto,
+            googlePhotoUrl: 'https://example.com/avatar.jpg',
+            onPhotoChanged: (val) => latestPhoto = val,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Custom base64 memory image renders cleanly inside Profile hero avatar
+      expect(find.byType(Image), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('edit_profile_photo_btn')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Profile Photo'), findsOneWidget);
+      expect(find.byKey(const Key('pick_photo_gallery_btn')), findsOneWidget);
+      expect(find.byKey(const Key('pick_photo_camera_btn')), findsOneWidget);
+      expect(find.byKey(const Key('use_google_photo_btn')), findsOneWidget);
+      expect(find.byKey(const Key('remove_profile_photo_btn')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('remove_profile_photo_btn')));
+      await tester.pumpAndSettle();
+
+      expect(latestPhoto, isNull);
+      expect(find.text('Profile photo removed'), findsOneWidget);
+      expect(find.byType(Image), findsNothing);
+      expect(find.text('I'), findsOneWidget);
+
+      // Verify GroupScreen displays member photo via UserAvatar when provided
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: GroupScreen(
+              userName: 'ihyal',
+              hasGroup: true,
+              isLeader: true,
+              cloudMembers: [
+                GroupMemberItem(
+                  id: 'u1',
+                  initials: 'IH',
+                  name: 'ihyal',
+                  role: 'Leader',
+                  isLeader: true,
+                  isDone: true,
+                  isCurrentUser: true,
+                  profilePhoto: encodedPhoto,
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(Image), findsOneWidget);
     });
   });
 }

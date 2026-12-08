@@ -16,6 +16,7 @@ class CloudGroupMember {
   final bool isLeader;
   final String? lastCompletedDate;
   final int completedDay;
+  final String? profilePhoto;
 
   const CloudGroupMember({
     required this.uid,
@@ -24,6 +25,7 @@ class CloudGroupMember {
     required this.isLeader,
     this.lastCompletedDate,
     this.completedDay = 1,
+    this.profilePhoto,
   });
 
   bool isDoneOn(String dateKey) => lastCompletedDate == dateKey;
@@ -35,11 +37,14 @@ class CloudGroupMember {
         'isLeader': isLeader,
         'lastCompletedDate': lastCompletedDate,
         'completedDay': completedDay,
+        if (profilePhoto != null && profilePhoto!.isNotEmpty)
+          'profilePhoto': profilePhoto,
       };
 
   factory CloudGroupMember.fromMap(String uid, Map<String, dynamic> map) {
     final name = ((map['name'] as String?) ?? 'Member').trim();
     final initialsRaw = (map['initials'] as String?)?.trim() ?? '';
+    final photoRaw = (map['profilePhoto'] as String?)?.trim();
     return CloudGroupMember(
       uid: uid,
       name: name,
@@ -49,6 +54,8 @@ class CloudGroupMember {
       isLeader: (map['isLeader'] as bool?) ?? false,
       lastCompletedDate: map['lastCompletedDate'] as String?,
       completedDay: (map['completedDay'] as num?)?.toInt() ?? 1,
+      profilePhoto:
+          (photoRaw != null && photoRaw.isNotEmpty) ? photoRaw : null,
     );
   }
 }
@@ -369,6 +376,7 @@ class FirebaseSyncService {
     required int capacity,
     required bool isUserCompleted,
     required int streakDays,
+    String? profilePhoto,
   }) async {
     if (!isAvailable) {
       return const CloudGroupActionResult(success: false, fallbackAllowed: true);
@@ -393,6 +401,7 @@ class FirebaseSyncService {
             isLeader: true,
             lastCompletedDate: null,
             completedDay: 1,
+            profilePhoto: profilePhoto,
           ).toMap();
 
           final data = <String, dynamic>{
@@ -443,6 +452,7 @@ class FirebaseSyncService {
     required String userName,
     required bool isUserCompleted,
     required int currentActiveDay,
+    String? profilePhoto,
   }) async {
     final code = inviteCode.trim().toUpperCase();
     if (!isAvailable) {
@@ -508,6 +518,7 @@ class FirebaseSyncService {
           isLeader: isLeader,
           lastCompletedDate: memberCompletedDate,
           completedDay: memberDay,
+          profilePhoto: profilePhoto ?? (existingMember?['profilePhoto'] as String?),
         ).toMap();
 
         final updatedKicked = List<String>.from(group.kickedUids)
@@ -590,6 +601,7 @@ class FirebaseSyncService {
     required bool isCompletedToday,
     required int currentActiveDay,
     int? completedDayNumber,
+    String? profilePhoto,
   }) async {
     if (!isAvailable) return;
     final code = inviteCode.trim().toUpperCase();
@@ -610,6 +622,8 @@ class FirebaseSyncService {
           rawMembers[uid] as Map? ?? const {},
         );
         final cleanName = userName.trim();
+        final resolvedPhoto =
+            profilePhoto ?? (existingMember['profilePhoto'] as String?);
         rawMembers[uid] = {
           ...existingMember,
           'uid': uid,
@@ -617,6 +631,8 @@ class FirebaseSyncService {
           'initials': initialsFor(cleanName),
           'lastCompletedDate': isCompletedToday ? todayKey : null,
           'completedDay': currentActiveDay,
+          if (resolvedPhoto != null && resolvedPhoto.isNotEmpty)
+            'profilePhoto': resolvedPhoto,
         };
 
         final streakUpdate = _recalculateStreakAfterChange(
@@ -643,6 +659,42 @@ class FirebaseSyncService {
       });
     } catch (e) {
       debugPrint('updateMemberCompletion failed: $e');
+    }
+  }
+
+  Future<void> updateGroupMemberPhoto({
+    required String inviteCode,
+    required String uid,
+    required String? profilePhoto,
+  }) async {
+    if (!isAvailable) return;
+    final code = inviteCode.trim().toUpperCase();
+    try {
+      final docRef = _db.collection('groups').doc(code);
+      await _db.runTransaction((tx) async {
+        final snap = await tx.get(docRef);
+        final rawData = snap.data();
+        if (!snap.exists || rawData == null) return;
+        final rawMembers = Map<String, dynamic>.from(
+          (rawData['members'] as Map?) ?? const {},
+        );
+        if (!rawMembers.containsKey(uid)) return;
+        final member = Map<String, dynamic>.from(
+          rawMembers[uid] as Map? ?? const {},
+        );
+        if (profilePhoto != null && profilePhoto.isNotEmpty) {
+          member['profilePhoto'] = profilePhoto;
+        } else {
+          member.remove('profilePhoto');
+        }
+        rawMembers[uid] = member;
+        tx.update(docRef, {
+          'members': rawMembers,
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+      });
+    } catch (e) {
+      debugPrint('updateGroupMemberPhoto failed: $e');
     }
   }
 
