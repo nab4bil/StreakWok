@@ -522,5 +522,58 @@ void main() {
       });
       expect(cloudGroup.members.first.profilePhoto, samplePhoto);
     });
+
+    test('FirebaseSyncService leader guards authorize leader actions and block non-leader or self-kick', () {
+      const groupData = <String, dynamic>{
+        'leaderUid': 'leader-uid-1',
+      };
+
+      expect(
+        FirebaseSyncService.isGroupLeader(
+          groupData: groupData,
+          actorUid: 'leader-uid-1',
+        ),
+        isTrue,
+      );
+      expect(
+        FirebaseSyncService.isGroupLeader(
+          groupData: groupData,
+          actorUid: 'member-uid-2',
+        ),
+        isFalse,
+      );
+      expect(
+        FirebaseSyncService.isGroupLeader(
+          groupData: groupData,
+          actorUid: null,
+        ),
+        isFalse,
+      );
+
+      expect(
+        FirebaseSyncService.canKickMember(
+          groupData: groupData,
+          actorUid: 'leader-uid-1',
+          targetUid: 'member-uid-2',
+        ),
+        isTrue,
+      );
+      expect(
+        FirebaseSyncService.canKickMember(
+          groupData: groupData,
+          actorUid: 'member-uid-2',
+          targetUid: 'member-uid-3',
+        ),
+        isFalse,
+      );
+      expect(
+        FirebaseSyncService.canKickMember(
+          groupData: groupData,
+          actorUid: 'leader-uid-1',
+          targetUid: 'leader-uid-1',
+        ),
+        isFalse,
+      );
+    });
   });
 }

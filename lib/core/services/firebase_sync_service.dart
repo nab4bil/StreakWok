@@ -698,18 +698,51 @@ class FirebaseSyncService {
     }
   }
 
+  /// Evaluates whether [actorUid] is the authorized leader of [groupData].
+  static bool isGroupLeader({
+    required Map<String, dynamic> groupData,
+    required String? actorUid,
+  }) {
+    final leaderUid = (groupData['leaderUid'] as String?)?.trim() ?? '';
+    final uid = actorUid?.trim() ?? '';
+    return leaderUid.isNotEmpty && uid.isNotEmpty && leaderUid == uid;
+  }
+
+  /// Evaluates whether [actorUid] may kick [targetUid] from [groupData].
+  static bool canKickMember({
+    required Map<String, dynamic> groupData,
+    required String? actorUid,
+    required String targetUid,
+  }) {
+    final target = targetUid.trim();
+    final actor = actorUid?.trim() ?? '';
+    if (target.isEmpty || actor.isEmpty || target == actor) return false;
+    return isGroupLeader(groupData: groupData, actorUid: actor);
+  }
+
   Future<bool> updateGroupDifficulty({
     required String inviteCode,
     required String difficulty,
+    String? actorUid,
   }) async {
     if (!isAvailable) return false;
+    final resolvedActorUid = actorUid ?? currentUser?.uid;
     final code = inviteCode.trim().toUpperCase();
     try {
-      await _db.collection('groups').doc(code).update({
-        'workoutDifficulty': difficulty,
-        'updatedAt': FieldValue.serverTimestamp(),
+      final docRef = _db.collection('groups').doc(code);
+      return await _db.runTransaction<bool>((tx) async {
+        final snap = await tx.get(docRef);
+        final rawData = snap.data();
+        if (!snap.exists || rawData == null) return false;
+        if (!isGroupLeader(groupData: rawData, actorUid: resolvedActorUid)) {
+          return false;
+        }
+        tx.update(docRef, {
+          'workoutDifficulty': difficulty,
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+        return true;
       });
-      return true;
     } catch (e) {
       debugPrint('updateGroupDifficulty failed: $e');
       return false;
@@ -719,15 +752,26 @@ class FirebaseSyncService {
   Future<bool> updateGroupCapacity({
     required String inviteCode,
     required int maxMembers,
+    String? actorUid,
   }) async {
     if (!isAvailable) return false;
+    final resolvedActorUid = actorUid ?? currentUser?.uid;
     final code = inviteCode.trim().toUpperCase();
     try {
-      await _db.collection('groups').doc(code).update({
-        'maxMembers': maxMembers,
-        'updatedAt': FieldValue.serverTimestamp(),
+      final docRef = _db.collection('groups').doc(code);
+      return await _db.runTransaction<bool>((tx) async {
+        final snap = await tx.get(docRef);
+        final rawData = snap.data();
+        if (!snap.exists || rawData == null) return false;
+        if (!isGroupLeader(groupData: rawData, actorUid: resolvedActorUid)) {
+          return false;
+        }
+        tx.update(docRef, {
+          'maxMembers': maxMembers,
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+        return true;
       });
-      return true;
     } catch (e) {
       debugPrint('updateGroupCapacity failed: $e');
       return false;
@@ -819,16 +863,25 @@ class FirebaseSyncService {
   Future<bool> kickMember({
     required String inviteCode,
     required String targetUid,
+    String? actorUid,
   }) async {
     if (!isAvailable) return false;
+    final resolvedActorUid = actorUid ?? currentUser?.uid;
     final code = inviteCode.trim().toUpperCase();
     final todayKey = UserAccountProgress.dateKeyFor(DateTime.now());
     try {
       final docRef = _db.collection('groups').doc(code);
-      await _db.runTransaction((tx) async {
+      final kickedOk = await _db.runTransaction<bool>((tx) async {
         final snap = await tx.get(docRef);
         final rawData = snap.data();
-        if (!snap.exists || rawData == null) return;
+        if (!snap.exists || rawData == null) return false;
+        if (!canKickMember(
+          groupData: rawData,
+          actorUid: resolvedActorUid,
+          targetUid: targetUid,
+        )) {
+          return false;
+        }
 
         final rawMembers = Map<String, dynamic>.from(
           (rawData['members'] as Map?) ?? const {},
@@ -863,7 +916,10 @@ class FirebaseSyncService {
           'dailyLogs': updatedLogs,
           'updatedAt': FieldValue.serverTimestamp(),
         });
+        return true;
       });
+
+      if (!kickedOk) return false;
 
       // Best-effort clear kicked user's cloud group fields immediately if rules permit.
       try {

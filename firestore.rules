@@ -1,0 +1,99 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function uid() {
+      return request.auth.uid;
+    }
+
+    // User profile & progress documents: strictly owned by each authenticated user.
+    match /users/{userId} {
+      allow read, write: if isSignedIn() && uid() == userId;
+    }
+
+    // Group documents keyed by invite code (e.g., WOK-123).
+    match /groups/{inviteCode} {
+      function isGroupLeader() {
+        return isSignedIn() && resource.data.leaderUid == uid();
+      }
+
+      function isGroupMember() {
+        return isSignedIn() &&
+          resource.data.members is map &&
+          uid() in resource.data.members;
+      }
+
+      function affected() {
+        return request.resource.data.diff(resource.data).affectedKeys();
+      }
+
+      // Single-doc lookup allowed for signed-in users (invite join & real-time listener);
+      // collection listing blocked to prevent group enumeration.
+      allow get: if isSignedIn();
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+        request.resource.data.leaderUid == uid() &&
+        request.resource.data.members is map &&
+        uid() in request.resource.data.members &&
+        request.resource.data.members.size() == 1 &&
+        request.resource.data.maxMembers is int &&
+        request.resource.data.maxMembers >= 1 &&
+        request.resource.data.maxMembers <= 10;
+
+      allow update: if isSignedIn() && (
+        // 1. Group leader: allowed to manage members (kick), difficulty, capacity, restore, or transfer leadership on leave.
+        (
+          isGroupLeader() &&
+          !affected().hasAny(['inviteCode', 'createdAt']) &&
+          request.resource.data.maxMembers is int &&
+          request.resource.data.maxMembers >= 1 &&
+          request.resource.data.maxMembers <= 10 &&
+          (
+            request.resource.data.leaderUid == resource.data.leaderUid ||
+            (
+              !(uid() in request.resource.data.members) &&
+              request.resource.data.leaderUid in request.resource.data.members
+            )
+          )
+        ) ||
+        // 2. Non-leader member: may update completion/photo/restore/reset or leave,
+        // but CANNOT alter difficulty, capacity, leaderUid, kickedUids, or remove others.
+        (
+          isGroupMember() &&
+          !affected().hasAny(['leaderUid', 'workoutDifficulty', 'maxMembers', 'inviteCode', 'createdAt', 'kickedUids']) &&
+          request.resource.data.members is map &&
+          (
+            request.resource.data.members.keys().hasAll(resource.data.members.keys()) ||
+            (
+              !(uid() in request.resource.data.members) &&
+              request.resource.data.members.size() == resource.data.members.size() - 1
+            )
+          )
+        ) ||
+        // 3. Joining user: may only add themselves within tier capacity.
+        (
+          !isGroupMember() &&
+          !affected().hasAny(['leaderUid', 'workoutDifficulty', 'maxMembers', 'inviteCode', 'createdAt']) &&
+          request.resource.data.members is map &&
+          uid() in request.resource.data.members &&
+          request.resource.data.members.keys().hasAll(resource.data.members.keys()) &&
+          request.resource.data.members.size() == resource.data.members.size() + 1 &&
+          resource.data.members.size() < resource.data.maxMembers &&
+          !(uid() in request.resource.data.get('kickedUids', []))
+        )
+      );
+
+      // Only the last remaining member leaving may delete an empty group document.
+      allow delete: if isGroupMember() && resource.data.members.size() <= 1;
+    }
+
+    // Deny everything else by default.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
