@@ -320,4 +320,32 @@ void main() {
 
     expect(WorkoutSessionScreen.selectPrimaryCameras(const []), isEmpty);
   });
+
+  testWidgets('WorkoutSessionScreen provides Mute / Unmute music button in active workout', (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: WorkoutSessionScreen(
+          dayPlan: testPlan,
+          userName: 'Tester',
+        ),
+      ),
+    );
+
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pump(const Duration(milliseconds: 500));
+
+    final muteBtn = find.byKey(const Key('workout_audio_mute_btn'));
+    expect(muteBtn, findsOneWidget);
+    expect(find.byIcon(Icons.volume_up_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.volume_off_rounded), findsNothing);
+
+    await tester.tap(muteBtn);
+    await tester.pump();
+    expect(find.byIcon(Icons.volume_off_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.volume_up_rounded), findsNothing);
+
+    await tester.tap(muteBtn);
+    await tester.pump();
+    expect(find.byIcon(Icons.volume_up_rounded), findsOneWidget);
+  });
 }

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'package:audioplayers/audioplayers.dart';
 import 'package:camera/camera.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
@@ -144,6 +145,11 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
   bool _isPaused = false;
   bool _isCancelDialogOpen = false;
 
+  // Workout Background Music State
+  AudioPlayer? _bgmPlayer;
+  bool _isBgmMuted = false;
+  bool _hasBgmStarted = false;
+
   // Real Camera + ML Kit Pose Detection State (UC-09)
   _CameraPipelineState _cameraState = _CameraPipelineState.initializing;
   List<CameraDescription> _cameras = const [];
@@ -235,8 +241,73 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
     _repFlashTimer?.cancel();
     _pulseController.dispose();
     _skeletonAnimController.dispose();
+    unawaited(_disposeBgmSafely());
     unawaited(_disposeCameraPipeline());
     super.dispose();
+  }
+
+  bool get _canUseAudioPlayer =>
+      !Platform.environment.containsKey('FLUTTER_TEST') &&
+      (Platform.isAndroid || Platform.isIOS || Platform.isWindows || Platform.isMacOS);
+
+  Future<void> _startBgmSafely() async {
+    if (_isDisposed || !_canUseAudioPlayer) return;
+    try {
+      final player = _bgmPlayer ??= AudioPlayer();
+      await player.setReleaseMode(ReleaseMode.loop);
+      await player.setVolume(_isBgmMuted ? 0.0 : 0.75);
+      if (!_hasBgmStarted) {
+        _hasBgmStarted = true;
+        await player.play(AssetSource('audio/dont_worry.mp3'));
+      } else if (!_isPaused) {
+        await player.resume();
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _pauseBgmSafely() async {
+    try {
+      await _bgmPlayer?.pause();
+    } catch (_) {}
+  }
+
+  Future<void> _resumeBgmSafely() async {
+    if (_isDisposed || !_hasBgmStarted) return;
+    try {
+      await _bgmPlayer?.resume();
+    } catch (_) {}
+  }
+
+  Future<void> _stopBgmSafely() async {
+    _hasBgmStarted = false;
+    try {
+      await _bgmPlayer?.stop();
+    } catch (_) {}
+  }
+
+  Future<void> _disposeBgmSafely() async {
+    _hasBgmStarted = false;
+    final player = _bgmPlayer;
+    _bgmPlayer = null;
+    if (player == null) return;
+    try {
+      await player.stop();
+      await player.dispose();
+    } catch (_) {}
+  }
+
+  void _toggleBgmMute() {
+    HapticFeedback.selectionClick();
+    setState(() {
+      _isBgmMuted = !_isBgmMuted;
+    });
+    if (_canUseAudioPlayer) {
+      unawaited(() async {
+        try {
+          await _bgmPlayer?.setVolume(_isBgmMuted ? 0.0 : 0.75);
+        } catch (_) {}
+      }());
+    }
   }
 
   Future<void> _initCamera({int? cameraIndexOverride, bool fromInitState = false}) async {
@@ -499,6 +570,7 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
         setState(() {
           _isPaused = true;
         });
+        unawaited(_pauseBgmSafely());
         unawaited(_pauseCameraPreviewSafely());
       }
     }
@@ -601,6 +673,7 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
     });
 
     _startGlobalTimer();
+    unawaited(_startBgmSafely());
   }
 
   void _startGlobalTimer() {
@@ -643,8 +716,10 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
       _isPaused = !_isPaused;
     });
     if (_isPaused) {
+      unawaited(_pauseBgmSafely());
       unawaited(_pauseCameraPreviewSafely());
     } else {
+      unawaited(_resumeBgmSafely());
       unawaited(_resumeCameraPreviewSafely());
     }
   }
@@ -753,6 +828,7 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
       _countdownTimer?.cancel();
       _workoutTimer?.cancel();
       _restTimer?.cancel();
+      unawaited(_stopBgmSafely());
       await _disposeCameraPipeline();
       if (!mounted) return;
       Navigator.of(context).pop(
@@ -769,6 +845,7 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
       _countdownTimer?.cancel();
       _workoutTimer?.cancel();
       _restTimer?.cancel();
+      unawaited(_stopBgmSafely());
       await _disposeCameraPipeline();
       if (!mounted) return;
       Navigator.of(context).pop(
@@ -822,6 +899,7 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
         _phase = WorkoutSessionPhase.summary;
       });
       _workoutTimer?.cancel();
+      unawaited(_stopBgmSafely());
       unawaited(_disposeCameraPipeline());
     }
   }
@@ -1341,8 +1419,21 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
               ],
             ),
           ),
-          if (!compact) const SizedBox(width: 48),
+          _buildAudioToggleButton(),
         ],
+      ),
+    );
+  }
+
+  Widget _buildAudioToggleButton() {
+    return IconButton(
+      key: const Key('workout_audio_mute_btn'),
+      onPressed: _toggleBgmMute,
+      tooltip: _isBgmMuted ? 'Unmute Music' : 'Mute Music',
+      icon: Icon(
+        _isBgmMuted ? Icons.volume_off_rounded : Icons.volume_up_rounded,
+        color: _isBgmMuted ? AppColors.textMuted : AppColors.primary,
+        size: 23,
       ),
     );
   }
@@ -2159,6 +2250,15 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
               ),
             );
           },
+        ),
+        Positioned(
+          top: 8,
+          right: 12,
+          child: Material(
+            color: Colors.white.withValues(alpha: 0.9),
+            shape: const CircleBorder(),
+            child: _buildAudioToggleButton(),
+          ),
         ),
         if (_isPaused) _buildPauseOverlay(),
       ],
