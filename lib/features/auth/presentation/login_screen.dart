@@ -647,12 +647,12 @@ class _LoginScreenState extends State<LoginScreen> {
                 constraints.maxWidth > constraints.maxHeight &&
                 constraints.maxWidth >= 560;
             final logoSize = isLandscape ? 112.0 : 140.0;
-            final flameSize = isLandscape ? 60.0 : 74.0;
+            final logoRadius = isLandscape ? 28.0 : 36.0;
 
             final brandSection = Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                // Logo Mascot Container (Identik 1:1 dengan login_screen.html 140x140)
+                // Logo Mascot Container
                 Container(
                   width: logoSize,
                   height: logoSize,
@@ -662,7 +662,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       begin: Alignment.topLeft,
                       end: Alignment.bottomRight,
                     ),
-                    borderRadius: BorderRadius.circular(isLandscape ? 28 : 36),
+                    borderRadius: BorderRadius.circular(logoRadius),
                     boxShadow: [
                       BoxShadow(
                         color: const Color(0xFF00D09E).withOpacity(0.3),
@@ -671,13 +671,13 @@ class _LoginScreenState extends State<LoginScreen> {
                       ),
                     ],
                   ),
-                  child: Center(
-                    child: SizedBox(
-                      width: flameSize,
-                      height: flameSize,
-                      child: CustomPaint(
-                        painter: _MascotFlamePainter(),
-                      ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(logoRadius),
+                    child: Image.asset(
+                      'assets/images/streakwok_logo.png',
+                      width: logoSize,
+                      height: logoSize,
+                      fit: BoxFit.cover,
                     ),
                   ),
                 ),
@@ -896,51 +896,6 @@ class _LoginScreenState extends State<LoginScreen> {
       ),
     );
   }
-}
-
-// Custom Painter Mascot Flame (Identik 1:1 dengan login_screen.html)
-class _MascotFlamePainter extends CustomPainter {
-  @override
-  void paint(Canvas canvas, Size size) {
-    final scale = size.width / 24.0;
-    canvas.scale(scale, scale);
-
-    final outerPaint = Paint()..color = const Color(0xFFFF7043);
-    final innerPaint = Paint()..color = const Color(0xFFFFA726);
-    final panPaint = Paint()
-      ..color = Colors.white
-      ..strokeWidth = 2.5
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round;
-
-    // Outer flame: d="M12 2C9.5 5 7 8 7 11.5C7 14.5 9.2 17 12 17C14.8 17 17 14.5 17 11.5C17 8 14.5 5 12 2Z"
-    final outerPath = Path()
-      ..moveTo(12, 2)
-      ..cubicTo(9.5, 5, 7, 8, 7, 11.5)
-      ..cubicTo(7, 14.5, 9.2, 17, 12, 17)
-      ..cubicTo(14.8, 17, 17, 14.5, 17, 11.5)
-      ..cubicTo(17, 8, 14.5, 5, 12, 2)
-      ..close();
-    canvas.drawPath(outerPath, outerPaint);
-
-    // Inner flame: d="M12 7C10.5 9 9.5 10.5 9.5 12.5C9.5 14 10.6 15.5 12 15.5C13.4 15.5 14.5 14 14.5 12.5C14.5 10.5 13.5 9 12 7Z"
-    final innerPath = Path()
-      ..moveTo(12, 7)
-      ..cubicTo(10.5, 9, 9.5, 10.5, 9.5, 12.5)
-      ..cubicTo(9.5, 14, 10.6, 15.5, 12, 15.5)
-      ..cubicTo(13.4, 15.5, 14.5, 14, 14.5, 12.5)
-      ..cubicTo(14.5, 10.5, 13.5, 9, 12, 7)
-      ..close();
-    canvas.drawPath(innerPath, innerPaint);
-
-    // Wok Pan Base: d="M5 21H19M7 19V23M17 19V23"
-    canvas.drawLine(const Offset(5, 21), const Offset(19, 21), panPaint);
-    canvas.drawLine(const Offset(7, 19), const Offset(7, 23), panPaint);
-    canvas.drawLine(const Offset(17, 19), const Offset(17, 23), panPaint);
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
 // Custom Painter Google "G" 4-Color Logo
