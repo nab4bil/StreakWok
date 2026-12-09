@@ -132,7 +132,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   void _handleStartWorkout() {
-    debugPrint('*** HANDLE_START_WORKOUT_CALLED: day=${widget.currentActiveDay}, completed=${widget.isUserCompleted} ***');
     final activeIndex = widget.currentActiveDay - 1;
     final plan = (activeIndex >= 0 && activeIndex < WorkoutPlanRepository.plan30Days.length)
         ? WorkoutPlanRepository.plan30Days[activeIndex]

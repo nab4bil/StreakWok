@@ -1152,7 +1152,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       return null;
     }
 
-    return 'Invalid code. Try preset: WOK-882';
+    return 'Invalid invite code. Check with your group leader.';
   }
 
   Future<String?> _createGroupAction({
