@@ -37,6 +37,7 @@ class GroupScreen extends StatefulWidget {
   final bool? isPastDeadline;
   final bool? isRestoreDeadlineExpired;
   final bool isPro;
+  final bool? isGroupPro;
   final DateTime? cooldownUntil;
   final DateTime? groupCreatedAt;
   final String workoutDifficulty;
@@ -64,6 +65,7 @@ class GroupScreen extends StatefulWidget {
     this.isPastDeadline,
     this.isRestoreDeadlineExpired,
     this.isPro = false,
+    this.isGroupPro,
     this.cooldownUntil,
     this.groupCreatedAt,
     this.workoutDifficulty = 'Intermediate',
@@ -133,6 +135,8 @@ class _GroupScreenState extends State<GroupScreen>
   late AnimationController _jiggleController;
   late Animation<double> _jiggleAnimation;
 
+  bool get _effectiveGroupPro => widget.isGroupPro ?? _isPro;
+
   @override
   void initState() {
     super.initState();
@@ -196,7 +200,7 @@ class _GroupScreenState extends State<GroupScreen>
     if (oldWidget.isPro != widget.isPro) {
       setState(() {
         _isPro = widget.isPro;
-        if (_isPro && _restoresLeft < 5) {
+        if (_isPro && widget.isGroupPro != true && _restoresLeft < 5) {
           _restoresLeft = 5;
         }
       });
@@ -815,9 +819,12 @@ class _GroupScreenState extends State<GroupScreen>
       context: context,
       onUpgradeConfirmed: () {
         final bool shouldReviveBrokenStreak = widget.hasGroup && _isStreakBroken;
+        final bool wasGroupPro = widget.isGroupPro ?? false;
         setState(() {
           _isPro = true;
-          _restoresLeft = 5;
+          if (!wasGroupPro) {
+            _restoresLeft = 5;
+          }
           if (shouldReviveBrokenStreak) {
             _isStreakRestored = true;
           }
@@ -1331,7 +1338,7 @@ class _GroupScreenState extends State<GroupScreen>
                             Expanded(
                               child: _buildStatCard(
                                 'Capacity',
-                                '${_members.length} / ${(_isLeaderMode && _isPro && widget.maxMembers < 10) ? 10 : widget.maxMembers}',
+                                '${_members.length} / ${(_isLeaderMode && _effectiveGroupPro && widget.maxMembers < 10) ? 10 : widget.maxMembers}',
                               ),
                             ),
                             const SizedBox(width: 6),
@@ -1345,7 +1352,7 @@ class _GroupScreenState extends State<GroupScreen>
                                   } else {
                                     ScaffoldMessenger.of(context).showSnackBar(
                                       SnackBar(
-                                        content: Text(_isPro
+                                        content: Text(_effectiveGroupPro
                                             ? 'StreakWok Pro: $_restoresLeft / 5 streak restores left this month.'
                                             : 'You have $_restoresLeft / 3 streak restores left this month.'),
                                         duration: const Duration(seconds: 2),
@@ -1361,7 +1368,7 @@ class _GroupScreenState extends State<GroupScreen>
                                 },
                                 child: _buildStatCard(
                                   'Restores Left',
-                                  '$_restoresLeft / ${_isPro ? 5 : 3}',
+                                  '$_restoresLeft / ${_effectiveGroupPro ? 5 : 3}',
                                 ),
                               ),
                             ),

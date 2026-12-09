@@ -44,6 +44,8 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   List<GroupMemberItem>? _cloudMembers;
   int? _cloudGroupStreakDays;
   int? _cloudGroupBestStreakDays;
+  int? _cloudGroupRestoresLeft;
+  bool? _cloudGroupIsPro;
   bool? _cloudIsUserDoneToday;
   bool? _cloudIsStreakRestoredToday;
   String? _cloudLastStreakIncrementDate;
@@ -273,6 +275,8 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       _cloudMembers = null;
       _cloudGroupStreakDays = null;
       _cloudGroupBestStreakDays = null;
+      _cloudGroupRestoresLeft = null;
+      _cloudGroupIsPro = null;
       _cloudIsUserDoneToday = null;
       _cloudIsStreakRestoredToday = null;
       _cloudLastStreakIncrementDate = null;
@@ -312,6 +316,8 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       setState(() {
         _cloudGroupStreakDays = null;
         _cloudGroupBestStreakDays = null;
+        _cloudGroupRestoresLeft = null;
+        _cloudGroupIsPro = null;
         _cloudIsUserDoneToday = null;
         _cloudGroupLogs = const [];
       });
@@ -348,6 +354,10 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     final syncedBest = group.bestStreakDays > syncedStreak
         ? group.bestStreakDays
         : syncedStreak;
+    final sharedRestores = group.effectiveRestoresForMonth(
+      UserAccountProgress.monthKeyFor(now),
+    );
+    final groupIsPro = group.isGroupPro;
     if (group.streakDays > 0 && syncedStreak == 0) {
       unawaited(
         FirebaseSyncService.instance.resetGroupStreakIfMissed(
@@ -393,6 +403,8 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       _cloudMembers = mappedMembers;
       _cloudGroupStreakDays = syncedStreak;
       _cloudGroupBestStreakDays = syncedBest;
+      _cloudGroupRestoresLeft = sharedRestores;
+      _cloudGroupIsPro = groupIsPro;
       _cloudIsUserDoneToday = isDoneInGroupToday;
       _cloudIsStreakRestoredToday = group.isRestoredOn(todayKey);
       _cloudLastStreakIncrementDate = group.lastStreakIncrementDate;
@@ -1114,6 +1126,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         userName: _activeUserName,
         isUserCompleted: false,
         currentActiveDay: _userProgress.currentActiveDay,
+        isPro: _userProgress.isPro,
         profilePhoto: _userProgress.profilePhoto,
       );
       if (res.success && res.group != null) {
@@ -1179,6 +1192,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         capacity: capacity,
         isUserCompleted: false,
         streakDays: 0,
+        isPro: _userProgress.isPro,
         profilePhoto: _userProgress.profilePhoto,
       );
       if (res.success && res.group != null) {
@@ -1261,6 +1275,8 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       setState(() {
         _cloudGroupStreakDays = null;
         _cloudGroupBestStreakDays = null;
+        _cloudGroupRestoresLeft = null;
+        _cloudGroupIsPro = null;
         _cloudIsUserDoneToday = null;
         _cloudGroupLogs = const [];
       });
@@ -1341,11 +1357,11 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       restoresLeft: 5,
     );
     await _updateUserProgress(updated);
-    if (_userProgress.hasGroup && _userProgress.isLeader) {
-      await FirebaseSyncService.instance.updateGroupCapacity(
+    if (_userProgress.hasGroup && _firebaseUid != null) {
+      await FirebaseSyncService.instance.syncMemberProStatus(
         inviteCode: _userProgress.inviteCode,
-        maxMembers: 10,
-        actorUid: _firebaseUid,
+        uid: _firebaseUid!,
+        isPro: true,
       );
     }
   }
@@ -1436,6 +1452,14 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   }
 
   Future<void> _handleRestoreQuotaChanged(int newQuota) async {
+    if (_userProgress.hasGroup &&
+        _firebaseUid != null &&
+        FirebaseSyncService.instance.isAvailable) {
+      setState(() {
+        _cloudGroupRestoresLeft = newQuota;
+      });
+      return;
+    }
     final updated = _userProgress.copyWith(
       restoresLeft: newQuota,
     );
@@ -1533,7 +1557,10 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         memberCount: _userProgress.memberCount,
         maxMembers: _userProgress.maxMembers,
         isPro: _userProgress.isPro,
-        initialRestoresLeft: _userProgress.restoresLeft,
+        isGroupPro: _userProgress.hasGroup ? _cloudGroupIsPro : null,
+        initialRestoresLeft: _userProgress.hasGroup
+            ? (_cloudGroupRestoresLeft ?? _userProgress.restoresLeft)
+            : _userProgress.restoresLeft,
         isPastDeadline: _userProgress.hasGroup
             ? _isCloudPastDeadline(DateTime.now())
             : null,

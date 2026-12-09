@@ -14,6 +14,7 @@ class CloudGroupMember {
   final String name;
   final String initials;
   final bool isLeader;
+  final bool isPro;
   final String? lastCompletedDate;
   final int completedDay;
   final String? profilePhoto;
@@ -23,6 +24,7 @@ class CloudGroupMember {
     required this.name,
     required this.initials,
     required this.isLeader,
+    this.isPro = false,
     this.lastCompletedDate,
     this.completedDay = 1,
     this.profilePhoto,
@@ -35,6 +37,7 @@ class CloudGroupMember {
         'name': name,
         'initials': initials,
         'isLeader': isLeader,
+        'isPro': isPro,
         'lastCompletedDate': lastCompletedDate,
         'completedDay': completedDay,
         if (profilePhoto != null && profilePhoto!.isNotEmpty)
@@ -52,6 +55,7 @@ class CloudGroupMember {
           ? initialsRaw
           : FirebaseSyncService.initialsFor(name),
       isLeader: (map['isLeader'] as bool?) ?? false,
+      isPro: (map['isPro'] as bool?) ?? false,
       lastCompletedDate: map['lastCompletedDate'] as String?,
       completedDay: (map['completedDay'] as num?)?.toInt() ?? 1,
       profilePhoto:
@@ -66,6 +70,8 @@ class CloudGroupSnapshot {
   final String leaderUid;
   final String workoutDifficulty;
   final int maxMembers;
+  final int restoresLeft;
+  final String? lastRestoreMonth;
   final DateTime? createdAt;
   final int streakDays;
   final int bestStreakDays;
@@ -81,6 +87,8 @@ class CloudGroupSnapshot {
     required this.leaderUid,
     required this.workoutDifficulty,
     required this.maxMembers,
+    this.restoresLeft = 3,
+    this.lastRestoreMonth,
     this.createdAt,
     required this.streakDays,
     this.bestStreakDays = 0,
@@ -90,6 +98,15 @@ class CloudGroupSnapshot {
     this.kickedUids = const [],
     this.activityLogs = const [],
   });
+
+  bool get isGroupPro => members.any((m) => m.isPro) || maxMembers >= 10;
+
+  int effectiveRestoresForMonth(String currentMonth) {
+    if (lastRestoreMonth != null && lastRestoreMonth != currentMonth) {
+      return isGroupPro ? 5 : 3;
+    }
+    return restoresLeft.clamp(0, isGroupPro ? 5 : 3);
+  }
 
   bool isRestoredOn(String dateKey) => lastRestoredDate == dateKey;
 
@@ -153,13 +170,21 @@ class CloudGroupSnapshot {
     }
     parsedLogs.sort((a, b) => b.completedAt.compareTo(a.completedAt));
 
+    final int parsedMax = (map['maxMembers'] as num?)?.toInt() ?? 4;
+    final bool derivedPro =
+        parsedMembers.any((m) => m.isPro) || parsedMax >= 10;
+    final int parsedRestores =
+        (map['restoresLeft'] as num?)?.toInt() ?? (derivedPro ? 5 : 3);
+
     return CloudGroupSnapshot(
       inviteCode: (map['inviteCode'] as String?) ?? code,
       groupName: (map['groupName'] as String?) ?? 'gerup ketat',
       leaderUid: leaderUid,
       workoutDifficulty:
           (map['workoutDifficulty'] as String?) ?? 'Intermediate',
-      maxMembers: (map['maxMembers'] as num?)?.toInt() ?? 4,
+      maxMembers: parsedMax,
+      restoresLeft: parsedRestores.clamp(0, derivedPro ? 5 : 3),
+      lastRestoreMonth: map['lastRestoreMonth'] as String?,
       createdAt: createdRaw != null ? DateTime.tryParse(createdRaw) : null,
       streakDays: streakDays,
       bestStreakDays: bestStreakDays > streakDays ? bestStreakDays : streakDays,
@@ -376,6 +401,7 @@ class FirebaseSyncService {
     required int capacity,
     required bool isUserCompleted,
     required int streakDays,
+    bool isPro = false,
     String? profilePhoto,
   }) async {
     if (!isAvailable) {
@@ -384,6 +410,8 @@ class FirebaseSyncService {
     try {
       final random = Random();
       final now = DateTime.now();
+      final currentMonth = UserAccountProgress.monthKeyFor(now);
+      final int tierCapacity = isPro ? 10 : capacity.clamp(1, 4);
 
       for (int attempt = 0; attempt < 6; attempt++) {
         final code = 'WOK-${100 + random.nextInt(900)}';
@@ -399,6 +427,7 @@ class FirebaseSyncService {
             name: cleanName,
             initials: initialsFor(cleanName),
             isLeader: true,
+            isPro: isPro,
             lastCompletedDate: null,
             completedDay: 1,
             profilePhoto: profilePhoto,
@@ -409,7 +438,9 @@ class FirebaseSyncService {
             'groupName': groupName.trim(),
             'leaderUid': uid,
             'workoutDifficulty': difficulty,
-            'maxMembers': capacity,
+            'maxMembers': tierCapacity,
+            'restoresLeft': isPro ? 5 : 3,
+            'lastRestoreMonth': currentMonth,
             'createdAt': now.toIso8601String(),
             'streakDays': 0,
             'bestStreakDays': 0,
@@ -452,6 +483,7 @@ class FirebaseSyncService {
     required String userName,
     required bool isUserCompleted,
     required int currentActiveDay,
+    bool isPro = false,
     String? profilePhoto,
   }) async {
     final code = inviteCode.trim().toUpperCase();
@@ -460,7 +492,9 @@ class FirebaseSyncService {
     }
     try {
       final docRef = _db.collection('groups').doc(code);
-      final todayKey = UserAccountProgress.dateKeyFor(DateTime.now());
+      final now = DateTime.now();
+      final todayKey = UserAccountProgress.dateKeyFor(now);
+      final currentMonth = UserAccountProgress.monthKeyFor(now);
 
       return await _db.runTransaction<CloudGroupActionResult>((tx) async {
         final snap = await tx.get(docRef);
@@ -476,6 +510,7 @@ class FirebaseSyncService {
         final rawMembers = Map<String, dynamic>.from(
           (rawData['members'] as Map?) ?? const {},
         );
+        final bool wasGroupPro = hasAnyProMember(rawMembers);
         final alreadyMember = rawMembers.containsKey(uid);
         if (!alreadyMember && rawMembers.length >= group.maxMembers) {
           return CloudGroupActionResult(
@@ -500,8 +535,7 @@ class FirebaseSyncService {
             ? ((existingMember?['completedDay'] as num?)?.toInt() ??
                 currentActiveDay)
             : (group.createdAt != null
-                ? (DateTime(DateTime.now().year, DateTime.now().month,
-                                DateTime.now().day)
+                ? (DateTime(now.year, now.month, now.day)
                             .difference(DateTime(
                                 group.createdAt!.year,
                                 group.createdAt!.month,
@@ -511,11 +545,14 @@ class FirebaseSyncService {
                     .clamp(1, 30)
                 : 1);
 
+        final bool memberIsPro =
+            isPro || ((existingMember?['isPro'] as bool?) ?? false);
         rawMembers[uid] = CloudGroupMember(
           uid: uid,
           name: cleanName,
           initials: initialsFor(cleanName),
           isLeader: isLeader,
+          isPro: memberIsPro,
           lastCompletedDate: memberCompletedDate,
           completedDay: memberDay,
           profilePhoto: profilePhoto ?? (existingMember?['profilePhoto'] as String?),
@@ -523,6 +560,14 @@ class FirebaseSyncService {
 
         final updatedKicked = List<String>.from(group.kickedUids)
           ..removeWhere((id) => id == uid);
+
+        final tierState = recomputeGroupTier(
+          rawMembers: rawMembers,
+          storedRestoresLeft: (rawData['restoresLeft'] as num?)?.toInt(),
+          storedLastRestoreMonth: rawData['lastRestoreMonth'] as String?,
+          currentMonth: currentMonth,
+          upgradingToPro: !wasGroupPro && memberIsPro,
+        );
 
         final streakUpdate = _recalculateStreakAfterChange(
           rawData: rawData,
@@ -540,6 +585,9 @@ class FirebaseSyncService {
         final updatedMap = Map<String, dynamic>.from(rawData)
           ..['members'] = rawMembers
           ..['kickedUids'] = updatedKicked
+          ..['maxMembers'] = tierState.maxMembers
+          ..['restoresLeft'] = tierState.restoresLeft
+          ..['lastRestoreMonth'] = currentMonth
           ..['streakDays'] = streakUpdate.streakDays
           ..['bestStreakDays'] = streakUpdate.bestStreakDays
           ..['lastStreakIncrementDate'] =
@@ -550,6 +598,9 @@ class FirebaseSyncService {
         tx.update(docRef, {
           'members': rawMembers,
           'kickedUids': updatedKicked,
+          'maxMembers': tierState.maxMembers,
+          'restoresLeft': tierState.restoresLeft,
+          'lastRestoreMonth': currentMonth,
           'streakDays': streakUpdate.streakDays,
           'bestStreakDays': streakUpdate.bestStreakDays,
           'lastStreakIncrementDate': streakUpdate.lastStreakIncrementDate,
@@ -698,6 +749,109 @@ class FirebaseSyncService {
     }
   }
 
+  /// Returns true if at least one member in [rawMembers] holds an active Pro plan.
+  static bool hasAnyProMember(Map<String, dynamic> rawMembers) {
+    return rawMembers.values.any(
+      (v) => v is Map && (v['isPro'] as bool?) == true,
+    );
+  }
+
+  /// Derives group tier capacity and shared monthly restore quota (`Opsi A`):
+  /// - Any Pro member in group (>= 1) => maxMembers = 10, monthly cap = 5.
+  /// - No Pro members remaining => maxMembers = 4 (without kicking existing >4 members; blocks new joins), monthly cap = 3.
+  static ({bool isGroupPro, int maxMembers, int restoresLeft})
+      recomputeGroupTier({
+    required Map<String, dynamic> rawMembers,
+    required int? storedRestoresLeft,
+    required String? storedLastRestoreMonth,
+    required String currentMonth,
+    bool upgradingToPro = false,
+  }) {
+    final bool isGroupPro = hasAnyProMember(rawMembers);
+    final int maxMembers = isGroupPro ? 10 : 4;
+    final int monthlyCap = isGroupPro ? 5 : 3;
+
+    int restoresLeft;
+    if (storedLastRestoreMonth != null &&
+        storedLastRestoreMonth != currentMonth) {
+      restoresLeft = monthlyCap;
+    } else if (storedRestoresLeft == null) {
+      restoresLeft = monthlyCap;
+    } else if (upgradingToPro && isGroupPro) {
+      restoresLeft = 5;
+    } else {
+      restoresLeft = storedRestoresLeft.clamp(0, monthlyCap);
+    }
+
+    return (
+      isGroupPro: isGroupPro,
+      maxMembers: maxMembers,
+      restoresLeft: restoresLeft,
+    );
+  }
+
+  /// Selects the successor leader UID preferring any remaining Pro member first.
+  static String selectNextLeaderUid(Map<String, dynamic> rawMembers) {
+    for (final entry in rawMembers.entries) {
+      if (entry.value is Map && (entry.value as Map)['isPro'] == true) {
+        return entry.key;
+      }
+    }
+    return rawMembers.keys.first;
+  }
+
+  /// Syncs a member's Pro upgrade into the group document so any member upgrading
+  /// elevates the group to Pro capacity (10) and unlocks 5 shared monthly restores
+  /// on Free -> Pro transition.
+  Future<bool> syncMemberProStatus({
+    required String inviteCode,
+    required String uid,
+    required bool isPro,
+  }) async {
+    if (!isAvailable) return false;
+    final code = inviteCode.trim().toUpperCase();
+    final currentMonth = UserAccountProgress.monthKeyFor(DateTime.now());
+    try {
+      final docRef = _db.collection('groups').doc(code);
+      return await _db.runTransaction<bool>((tx) async {
+        final snap = await tx.get(docRef);
+        final rawData = snap.data();
+        if (!snap.exists || rawData == null) return false;
+
+        final rawMembers = Map<String, dynamic>.from(
+          (rawData['members'] as Map?) ?? const {},
+        );
+        if (!rawMembers.containsKey(uid)) return false;
+
+        final bool wasGroupPro = hasAnyProMember(rawMembers);
+        final member = Map<String, dynamic>.from(
+          rawMembers[uid] as Map? ?? const {},
+        )..['isPro'] = isPro;
+        rawMembers[uid] = member;
+
+        final tierState = recomputeGroupTier(
+          rawMembers: rawMembers,
+          storedRestoresLeft: (rawData['restoresLeft'] as num?)?.toInt(),
+          storedLastRestoreMonth: rawData['lastRestoreMonth'] as String?,
+          currentMonth: currentMonth,
+          upgradingToPro: !wasGroupPro && isPro,
+        );
+
+        tx.update(docRef, {
+          'members': rawMembers,
+          'maxMembers': tierState.maxMembers,
+          'restoresLeft': tierState.restoresLeft,
+          'lastRestoreMonth': currentMonth,
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+        return true;
+      });
+    } catch (e) {
+      debugPrint('syncMemberProStatus failed: $e');
+      return false;
+    }
+  }
+
   /// Evaluates whether [actorUid] is the authorized leader of [groupData].
   static bool isGroupLeader({
     required Map<String, dynamic> groupData,
@@ -809,12 +963,31 @@ class FirebaseSyncService {
     final code = inviteCode.trim().toUpperCase();
     final now = DateTime.now();
     final todayKey = UserAccountProgress.dateKeyFor(now);
+    final currentMonth = UserAccountProgress.monthKeyFor(now);
     try {
       final docRef = _db.collection('groups').doc(code);
-      await _db.runTransaction((tx) async {
+      return await _db.runTransaction<bool>((tx) async {
         final snap = await tx.get(docRef);
         final rawData = snap.data();
-        if (!snap.exists || rawData == null) return;
+        if (!snap.exists || rawData == null) return false;
+
+        final rawMembers = Map<String, dynamic>.from(
+          (rawData['members'] as Map?) ?? const {},
+        );
+        final tierState = recomputeGroupTier(
+          rawMembers: rawMembers,
+          storedRestoresLeft: (rawData['restoresLeft'] as num?)?.toInt(),
+          storedLastRestoreMonth: rawData['lastRestoreMonth'] as String?,
+          currentMonth: currentMonth,
+        );
+        final bool alreadyRestoredToday =
+            rawData['lastRestoredDate'] == todayKey;
+        if (!alreadyRestoredToday && tierState.restoresLeft <= 0) {
+          return false;
+        }
+        final int updatedRestores = alreadyRestoredToday
+            ? tierState.restoresLeft
+            : tierState.restoresLeft - 1;
 
         final group = CloudGroupSnapshot.fromMap(code, rawData);
         int streakDays = group.effectiveStreakForDate(now);
@@ -825,9 +998,6 @@ class FirebaseSyncService {
         }
         final int bestStreakDays =
             streakDays > group.bestStreakDays ? streakDays : group.bestStreakDays;
-        final rawMembers = Map<String, dynamic>.from(
-          (rawData['members'] as Map?) ?? const {},
-        );
         final elapsedDay = group.createdAt != null
             ? (DateTime(now.year, now.month, now.day)
                         .difference(DateTime(group.createdAt!.year,
@@ -849,11 +1019,14 @@ class FirebaseSyncService {
           'lastStreakIncrementDate': lastInc,
           'streakDays': streakDays,
           'bestStreakDays': bestStreakDays,
+          'restoresLeft': updatedRestores,
+          'lastRestoreMonth': currentMonth,
+          'maxMembers': tierState.maxMembers,
           'dailyLogs': updatedLogs,
           'updatedAt': FieldValue.serverTimestamp(),
         });
+        return true;
       });
-      return true;
     } catch (e) {
       debugPrint('restoreGroupStreak failed: $e');
       return false;
@@ -868,7 +1041,9 @@ class FirebaseSyncService {
     if (!isAvailable) return false;
     final resolvedActorUid = actorUid ?? currentUser?.uid;
     final code = inviteCode.trim().toUpperCase();
-    final todayKey = UserAccountProgress.dateKeyFor(DateTime.now());
+    final now = DateTime.now();
+    final todayKey = UserAccountProgress.dateKeyFor(now);
+    final currentMonth = UserAccountProgress.monthKeyFor(now);
     try {
       final docRef = _db.collection('groups').doc(code);
       final kickedOk = await _db.runTransaction<bool>((tx) async {
@@ -894,6 +1069,13 @@ class FirebaseSyncService {
           kicked.add(targetUid);
         }
 
+        final tierState = recomputeGroupTier(
+          rawMembers: rawMembers,
+          storedRestoresLeft: (rawData['restoresLeft'] as num?)?.toInt(),
+          storedLastRestoreMonth: rawData['lastRestoreMonth'] as String?,
+          currentMonth: currentMonth,
+        );
+
         final streakUpdate = _recalculateStreakAfterChange(
           rawData: rawData,
           rawMembers: rawMembers,
@@ -910,6 +1092,9 @@ class FirebaseSyncService {
         tx.update(docRef, {
           'members': rawMembers,
           'kickedUids': kicked,
+          'maxMembers': tierState.maxMembers,
+          'restoresLeft': tierState.restoresLeft,
+          'lastRestoreMonth': currentMonth,
           'streakDays': streakUpdate.streakDays,
           'bestStreakDays': streakUpdate.bestStreakDays,
           'lastStreakIncrementDate': streakUpdate.lastStreakIncrementDate,
@@ -947,7 +1132,9 @@ class FirebaseSyncService {
   }) async {
     if (!isAvailable) return false;
     final code = inviteCode.trim().toUpperCase();
-    final todayKey = UserAccountProgress.dateKeyFor(DateTime.now());
+    final now = DateTime.now();
+    final todayKey = UserAccountProgress.dateKeyFor(now);
+    final currentMonth = UserAccountProgress.monthKeyFor(now);
     try {
       final docRef = _db.collection('groups').doc(code);
       await _db.runTransaction((tx) async {
@@ -966,12 +1153,19 @@ class FirebaseSyncService {
 
         String leaderUid = (rawData['leaderUid'] as String?) ?? '';
         if (leaderUid == uid || !rawMembers.containsKey(leaderUid)) {
-          leaderUid = rawMembers.keys.first;
+          leaderUid = selectNextLeaderUid(rawMembers);
           final nextLeader = Map<String, dynamic>.from(
             rawMembers[leaderUid] as Map? ?? const {},
           )..['isLeader'] = true;
           rawMembers[leaderUid] = nextLeader;
         }
+
+        final tierState = recomputeGroupTier(
+          rawMembers: rawMembers,
+          storedRestoresLeft: (rawData['restoresLeft'] as num?)?.toInt(),
+          storedLastRestoreMonth: rawData['lastRestoreMonth'] as String?,
+          currentMonth: currentMonth,
+        );
 
         final streakUpdate = _recalculateStreakAfterChange(
           rawData: rawData,
@@ -989,6 +1183,9 @@ class FirebaseSyncService {
         tx.update(docRef, {
           'members': rawMembers,
           'leaderUid': leaderUid,
+          'maxMembers': tierState.maxMembers,
+          'restoresLeft': tierState.restoresLeft,
+          'lastRestoreMonth': currentMonth,
           'streakDays': streakUpdate.streakDays,
           'bestStreakDays': streakUpdate.bestStreakDays,
           'lastStreakIncrementDate': streakUpdate.lastStreakIncrementDate,
