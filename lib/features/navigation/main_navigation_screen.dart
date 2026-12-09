@@ -4,11 +4,13 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/services/firebase_sync_service.dart';
+import '../../../core/services/midtrans_sandbox_service.dart';
 import '../../../core/services/user_progress_service.dart';
 import '../dashboard/domain/workout_plan_model.dart';
 import '../dashboard/presentation/dashboard_screen.dart';
 import '../group/presentation/group_screen.dart';
 import '../history/presentation/history_screen.dart';
+import '../profile/presentation/midtrans_checkout_screen.dart';
 import '../profile/presentation/profile_screen.dart';
 
 class MainNavigationScreen extends StatefulWidget {
@@ -1318,12 +1320,14 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   }
 
   Future<void> _handleDifficultyChanged(String difficulty) async {
+    if (_userProgress.hasGroup && !_userProgress.isLeader) return;
     final updated = _userProgress.copyWith(workoutDifficulty: difficulty);
     await _updateUserProgress(updated);
     if (_userProgress.hasGroup && _userProgress.isLeader) {
       await FirebaseSyncService.instance.updateGroupDifficulty(
         inviteCode: _userProgress.inviteCode,
         difficulty: difficulty,
+        actorUid: _firebaseUid,
       );
     }
   }
@@ -1341,8 +1345,94 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       await FirebaseSyncService.instance.updateGroupCapacity(
         inviteCode: _userProgress.inviteCode,
         maxMembers: 10,
+        actorUid: _firebaseUid,
       );
     }
+  }
+
+  Future<bool> _processMidtransUpgradePayment(String planLabel) async {
+    final service = MidtransSandboxService.instance;
+    final serverKey = await promptSandboxServerKeyIfNeeded(context, service);
+    if (serverKey == null || !mounted) return false;
+
+    bool loadingShown = true;
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const AlertDialog(
+        content: Row(
+          children: [
+            SizedBox(
+              width: 22,
+              height: 22,
+              child: CircularProgressIndicator(strokeWidth: 2.5),
+            ),
+            SizedBox(width: 14),
+            Expanded(
+              child: Text('Menyiapkan transaksi Midtrans Sandbox...'),
+            ),
+          ],
+        ),
+      ),
+    ).then((_) {
+      loadingShown = false;
+    });
+
+    MidtransSnapTransaction tx;
+    try {
+      tx = await service.createSnapTransaction(
+        serverKey: serverKey,
+        planLabel: planLabel,
+        customerName: _activeUserName,
+        customerEmail: widget.userEmail,
+      );
+    } on MidtransException catch (e) {
+      if (loadingShown && mounted) {
+        Navigator.of(context, rootNavigator: true).pop();
+        loadingShown = false;
+      }
+      if (e.isUnauthorized) {
+        await service.clearSandboxServerKey();
+      }
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.message)),
+        );
+      }
+      return false;
+    } catch (_) {
+      if (loadingShown && mounted) {
+        Navigator.of(context, rootNavigator: true).pop();
+        loadingShown = false;
+      }
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Gagal terhubung ke Midtrans Sandbox.'),
+          ),
+        );
+      }
+      return false;
+    }
+
+    if (loadingShown && mounted) {
+      Navigator.of(context, rootNavigator: true).pop();
+      loadingShown = false;
+    }
+    if (!mounted) return false;
+
+    final paid = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => MidtransCheckoutScreen(
+          snapRedirectUrl: tx.redirectUrl,
+          orderId: tx.orderId,
+          planLabel: planLabel,
+          serverKey: serverKey,
+          service: service,
+        ),
+      ),
+    );
+    return paid == true;
   }
 
   Future<void> _handleRestoreQuotaChanged(int newQuota) async {
@@ -1361,11 +1451,13 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
 
   Future<void> _handleKickMemberItem(GroupMemberItem member) async {
     if (_userProgress.hasGroup &&
+        _userProgress.isLeader &&
         _firebaseUid != null &&
         member.id != _firebaseUid) {
       await FirebaseSyncService.instance.kickMember(
         inviteCode: _userProgress.inviteCode,
         targetUid: member.id,
+        actorUid: _firebaseUid,
       );
     }
   }
@@ -1458,6 +1550,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
             : null,
         bestStreakDays: effectiveBestStreak,
         onUpgradePro: _handleUpgradePro,
+        onProcessUpgradePayment: _processMidtransUpgradePayment,
         onRestoreQuotaChanged: _handleRestoreQuotaChanged,
         onDifficultyChanged: _handleDifficultyChanged,
         onHistoryTap: () => _navigateToTab(2),
@@ -1489,6 +1582,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         isPro: _userProgress.isPro,
         restoresLeft: _userProgress.restoresLeft,
         onUpgradePro: _handleUpgradePro,
+        onProcessUpgradePayment: _processMidtransUpgradePayment,
         onNameChanged: _handleNameChanged,
         onPhotoChanged: _handlePhotoChanged,
       ),
