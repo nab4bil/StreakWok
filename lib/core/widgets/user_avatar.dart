@@ -26,15 +26,65 @@ class UserAvatar extends StatelessWidget {
 
   static final Map<int, Uint8List> _decodedCache = {};
 
+  static String? detectImageMimeType(Uint8List bytes) {
+    // JPEG: FF D8 FF
+    if (bytes.length >= 3 &&
+        bytes[0] == 0xFF &&
+        bytes[1] == 0xD8 &&
+        bytes[2] == 0xFF) {
+      return 'image/jpeg';
+    }
+    // PNG: 89 50 4E 47 0D 0A 1A 0A
+    if (bytes.length >= 8 &&
+        bytes[0] == 0x89 &&
+        bytes[1] == 0x50 &&
+        bytes[2] == 0x4E &&
+        bytes[3] == 0x47 &&
+        bytes[4] == 0x0D &&
+        bytes[5] == 0x0A &&
+        bytes[6] == 0x1A &&
+        bytes[7] == 0x0A) {
+      return 'image/png';
+    }
+    // WebP: "RIFF"...."WEBP"
+    if (bytes.length >= 12 &&
+        bytes[0] == 0x52 &&
+        bytes[1] == 0x49 &&
+        bytes[2] == 0x46 &&
+        bytes[3] == 0x46 &&
+        bytes[8] == 0x57 &&
+        bytes[9] == 0x45 &&
+        bytes[10] == 0x42 &&
+        bytes[11] == 0x50) {
+      return 'image/webp';
+    }
+    // GIF: "GIF8"
+    if (bytes.length >= 6 &&
+        bytes[0] == 0x47 &&
+        bytes[1] == 0x49 &&
+        bytes[2] == 0x46 &&
+        bytes[3] == 0x38) {
+      return 'image/gif';
+    }
+    return null;
+  }
+
+  /// Verifies real binary image magic bytes (rejects renamed non-image files).
+  static bool isSupportedImageBytes(Uint8List bytes) =>
+      detectImageMimeType(bytes) != null;
+
   /// Encodes compressed image bytes into a compact data URI stored in Firestore.
   static String encodeDataUri(Uint8List bytes) {
-    return 'data:image/jpeg;base64,${base64Encode(bytes)}';
+    final mime = detectImageMimeType(bytes) ?? 'image/jpeg';
+    return 'data:$mime;base64,${base64Encode(bytes)}';
   }
 
   /// Decodes a `data:image/...;base64,...` or raw base64 string into bytes.
   static Uint8List? decodePhotoBytes(String? source) {
     final trimmed = source?.trim() ?? '';
-    if (trimmed.isEmpty || trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+    if (trimmed.isEmpty ||
+        trimmed.startsWith('http://') ||
+        trimmed.startsWith('https://')) {
       return null;
     }
     final cacheKey = trimmed.hashCode;
@@ -45,7 +95,7 @@ class UserAvatar extends StatelessWidget {
       final commaIdx = trimmed.indexOf('base64,');
       final payload = commaIdx >= 0 ? trimmed.substring(commaIdx + 7) : trimmed;
       final bytes = base64Decode(payload);
-      if (bytes.isEmpty) return null;
+      if (bytes.isEmpty || !isSupportedImageBytes(bytes)) return null;
       if (_decodedCache.length > 40) {
         _decodedCache.clear();
       }

@@ -769,6 +769,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
       final bytes = await picked.readAsBytes();
       if (bytes.isEmpty) return;
+      if (!UserAvatar.isSupportedImageBytes(bytes)) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Unsupported file format. Please select a valid JPG, PNG, or WebP image.'),
+            backgroundColor: Colors.redAccent,
+          ),
+        );
+        return;
+      }
       if (bytes.lengthInBytes > 240 * 1024) {
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(

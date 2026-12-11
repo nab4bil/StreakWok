@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -363,6 +364,34 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.byType(Image), findsOneWidget);
+    });
+
+    test('UserAvatar validates image magic bytes and rejects disguised non-image payloads', () {
+      final pngBytes = base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=',
+      );
+      final jpegBytes = Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10]);
+      final webpBytes = Uint8List.fromList([
+        0x52, 0x49, 0x46, 0x46, 0x24, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50,
+      ]);
+
+      expect(UserAvatar.detectImageMimeType(pngBytes), 'image/png');
+      expect(UserAvatar.detectImageMimeType(jpegBytes), 'image/jpeg');
+      expect(UserAvatar.detectImageMimeType(webpBytes), 'image/webp');
+      expect(UserAvatar.encodeDataUri(pngBytes), startsWith('data:image/png;base64,'));
+
+      final pdfBytes = Uint8List.fromList(utf8.encode('%PDF-1.4\n1 0 obj'));
+      final htmlBytes = Uint8List.fromList(utf8.encode('<script>alert(1)</script>'));
+      expect(UserAvatar.isSupportedImageBytes(pdfBytes), isFalse);
+      expect(UserAvatar.isSupportedImageBytes(htmlBytes), isFalse);
+      expect(
+        UserAvatar.decodePhotoBytes('data:image/jpeg;base64,${base64Encode(pdfBytes)}'),
+        isNull,
+      );
+      expect(
+        UserAvatar.decodePhotoBytes('data:text/html;base64,${base64Encode(htmlBytes)}'),
+        isNull,
+      );
     });
   });
 

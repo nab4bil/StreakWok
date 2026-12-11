@@ -9,9 +9,39 @@ service cloud.firestore {
       return request.auth.uid;
     }
 
+    function isValidDisplayName(val) {
+      return val is string &&
+        val.size() >= 2 &&
+        val.size() <= 25 &&
+        val.matches('^[a-zA-Z0-9 .\'\\-]+$') &&
+        !(val.lower() in ['admin', 'streakwok', 'system', 'moderator', 'root']);
+    }
+
+    function isValidPhotoValue(val) {
+      return val == null ||
+        val == '' ||
+        (val is string && (
+          (val.size() <= 2048 && val.matches('^https://.*')) ||
+          (val.size() <= 350000 && val.matches('^data:image/(jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$'))
+        ));
+    }
+
     // User profile & progress documents: strictly owned by each authenticated user.
     match /users/{userId} {
-      allow read, write: if isSignedIn() && uid() == userId;
+      function validUserDocument() {
+        return (!('username' in request.resource.data) ||
+            request.resource.data.username == null ||
+            isValidDisplayName(request.resource.data.username)) &&
+          (!('profilePhoto' in request.resource.data) ||
+            isValidPhotoValue(request.resource.data.profilePhoto)) &&
+          (!('groupName' in request.resource.data) ||
+            request.resource.data.groupName == null ||
+            (request.resource.data.groupName is string &&
+              request.resource.data.groupName.size() <= 50));
+      }
+
+      allow read, delete: if isSignedIn() && uid() == userId;
+      allow create, update: if isSignedIn() && uid() == userId && validUserDocument();
     }
 
     // Group documents keyed by invite code (e.g., WOK-123).
@@ -40,6 +70,14 @@ service cloud.firestore {
               request.resource.data.restoresLeft <= 5));
       }
 
+      function validCallerMemberEntry() {
+        return !(uid() in request.resource.data.members) ||
+          (request.resource.data.members[uid()] is map &&
+            isValidDisplayName(request.resource.data.members[uid()].name) &&
+            (!('profilePhoto' in request.resource.data.members[uid()]) ||
+              isValidPhotoValue(request.resource.data.members[uid()].profilePhoto)));
+      }
+
       // Single-doc lookup allowed for signed-in users (invite join & real-time listener);
       // collection listing blocked to prevent group enumeration.
       allow get: if isSignedIn();
@@ -47,13 +85,18 @@ service cloud.firestore {
 
       allow create: if isSignedIn() &&
         request.resource.data.leaderUid == uid() &&
+        request.resource.data.groupName is string &&
+        request.resource.data.groupName.size() >= 1 &&
+        request.resource.data.groupName.size() <= 50 &&
         request.resource.data.members is map &&
         uid() in request.resource.data.members &&
         request.resource.data.members.size() == 1 &&
-        validCapacityAndRestores();
+        validCapacityAndRestores() &&
+        validCallerMemberEntry();
 
       allow update: if isSignedIn() &&
-        validCapacityAndRestores() && (
+        validCapacityAndRestores() &&
+        validCallerMemberEntry() && (
         // 1. Group leader: allowed to manage members (kick), difficulty, capacity, restore, or transfer leadership on leave.
         (
           isGroupLeader() &&
