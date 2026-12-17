@@ -6,8 +6,10 @@ import '../../../core/constants/app_colors.dart';
 import '../../../core/services/firebase_sync_service.dart';
 import '../../../core/services/midtrans_sandbox_service.dart';
 import '../../../core/services/user_progress_service.dart';
+import '../../../core/utils/group_validation.dart';
 import '../dashboard/domain/workout_plan_model.dart';
 import '../dashboard/presentation/dashboard_screen.dart';
+import '../group/presentation/group_form_widgets.dart';
 import '../group/presentation/group_screen.dart';
 import '../history/presentation/history_screen.dart';
 import '../profile/presentation/midtrans_checkout_screen.dart';
@@ -262,7 +264,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     final soloProgress = _userProgress.copyWith(
       hasGroup: false,
       isLeader: false,
-      groupName: 'gerup ketat',
+      groupName: '',
       inviteCode: '',
       streakDays: _effectivePersonalStreak,
       groupBestStreakDays: 0,
@@ -303,7 +305,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       final kickedProgress = _userProgress.copyWith(
         hasGroup: false,
         isLeader: false,
-        groupName: 'gerup ketat',
+        groupName: '',
         inviteCode: '',
         streakDays: _userProgress.personalStreakDays,
         groupBestStreakDays: 0,
@@ -323,7 +325,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       });
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('You were removed from the group (7-day cooldown active).'),
+          content: Text('You were removed from the group. You can join another group in 7 days.'),
           backgroundColor: Colors.redAccent,
         ),
       );
@@ -626,12 +628,12 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     }
   }
 
-  // MODAL 1: JOIN GROUP MODAL (Identik 1:1 dengan dashboard_screen.html #joinGroupModal)
+  // MODAL 1: JOIN GROUP MODAL (Unified with Group tab)
   void _showJoinGroupModal(BuildContext context) {
     if (_userProgress.hasGroup) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Anda sudah memiliki grup workout'),
+          content: Text("You're already in a workout group."),
           backgroundColor: Colors.redAccent,
         ),
       );
@@ -662,7 +664,6 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // Sheet Handle
                   Center(
                     child: Container(
                       width: 40,
@@ -674,14 +675,12 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
                     ),
                   ),
                   const SizedBox(height: 14),
-
-                  // Sheet Header
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Column(
+                      const Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
-                        children: const [
+                        children: [
                           Text(
                             'Join Group',
                             style: TextStyle(
@@ -692,9 +691,9 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
                           ),
                           SizedBox(height: 2),
                           Text(
-                            'Enter a 6-character group invite code',
+                            'Enter your 7-character group invite code',
                             style: TextStyle(
-                              fontSize: 11,
+                              fontSize: 11.5,
                               fontWeight: FontWeight.w500,
                               color: Color(0xFF8C949D),
                             ),
@@ -710,48 +709,24 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
                             color: const Color(0xFFF4F7F5),
                             borderRadius: BorderRadius.circular(10),
                           ),
-                          child: const Icon(Icons.close, size: 16, color: Color(0xFF6B7280)),
+                          child: const Icon(Icons.close,
+                              size: 16, color: Color(0xFF6B7280)),
                         ),
                       ),
                     ],
                   ),
                   const SizedBox(height: 16),
-
-                  // Form Group
-                  const Text(
-                    'Invite Code',
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF1A1D1E)),
-                  ),
-                  const SizedBox(height: 6),
-                  TextField(
+                  GroupInviteCodeField(
                     controller: codeController,
                     textAlign: TextAlign.center,
-                    textCapitalization: TextCapitalization.characters,
-                    style: const TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 2.0,
-                      color: Color(0xFF1A1D1E),
-                    ),
-                    decoration: InputDecoration(
-                      hintText: 'e.g. WOK-123',
-                      errorText: errorText,
-                      filled: true,
-                      fillColor: const Color(0xFFFAFCFB),
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        borderSide: const BorderSide(color: Color(0xFFE6ECE8), width: 1.5),
-                      ),
-                      focusedBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        borderSide: const BorderSide(color: Color(0xFF00D09E), width: 1.5),
-                      ),
-                    ),
+                    errorText: errorText,
+                    onChanged: (_) {
+                      if (errorText != null) {
+                        setModalState(() => errorText = null);
+                      }
+                    },
                   ),
                   const SizedBox(height: 16),
-
-                  // Submit Button
                   SizedBox(
                     width: double.infinity,
                     height: 46,
@@ -767,10 +742,11 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
                         _navigateToTab(1);
                         ScaffoldMessenger.of(context).showSnackBar(
                           SnackBar(
-                            content: const Text('Successfully joined group streak'),
+                            content: const Text('You joined the group!'),
                             backgroundColor: const Color(0xFF1A1D1E),
                             behavior: SnackBarBehavior.floating,
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                            shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14)),
                             duration: const Duration(seconds: 2),
                           ),
                         );
@@ -779,9 +755,12 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
                         backgroundColor: const Color(0xFF00D09E),
                         foregroundColor: Colors.white,
                         elevation: 0,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14)),
                       ),
-                      child: const Text('Join Group', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+                      child: const Text('Join Group',
+                          style: TextStyle(
+                              fontSize: 14, fontWeight: FontWeight.w700)),
                     ),
                   ),
                 ],
@@ -793,12 +772,12 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     );
   }
 
-  // MODAL 2: CREATE GROUP MODAL (Identik 1:1 dengan dashboard_screen.html #createGroupModal)
+  // MODAL 2: CREATE GROUP MODAL (Unified with Group tab)
   void _showCreateGroupModal(BuildContext context) {
     if (_userProgress.hasGroup) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Anda sudah memiliki grup workout'),
+          content: Text("You're already in a workout group."),
           backgroundColor: Colors.redAccent,
         ),
       );
@@ -820,7 +799,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       builder: (context) {
         return StatefulBuilder(
           builder: (context, setModalState) {
-            return Padding(
+            return SingleChildScrollView(
               padding: EdgeInsets.only(
                 left: 20,
                 right: 20,
@@ -831,7 +810,6 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // Sheet Handle
                   Center(
                     child: Container(
                       width: 40,
@@ -843,8 +821,6 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
                     ),
                   ),
                   const SizedBox(height: 14),
-
-                  // Sheet Header
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
@@ -862,10 +838,10 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
                           const SizedBox(height: 2),
                           Text(
                             _userProgress.isPro
-                                ? 'Pro tier • 2 to 10 members'
-                                : 'Free tier • 2 to 4 members',
+                                ? 'Pro tier • Up to 10 members'
+                                : 'Free tier • Up to 4 members',
                             style: const TextStyle(
-                              fontSize: 11,
+                              fontSize: 11.5,
                               fontWeight: FontWeight.w500,
                               color: Color(0xFF8C949D),
                             ),
@@ -881,126 +857,41 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
                             color: const Color(0xFFF4F7F5),
                             borderRadius: BorderRadius.circular(10),
                           ),
-                          child: const Icon(Icons.close, size: 16, color: Color(0xFF6B7280)),
+                          child: const Icon(Icons.close,
+                              size: 16, color: Color(0xFF6B7280)),
                         ),
                       ),
                     ],
                   ),
                   const SizedBox(height: 14),
-
-                  // 1. Group Name
-                  const Text(
-                    'Group Name',
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF1A1D1E)),
-                  ),
-                  const SizedBox(height: 6),
-                  TextField(
+                  GroupNameInputField(
                     controller: nameController,
-                    style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                      color: Color(0xFF1A1D1E),
-                    ),
-                    decoration: InputDecoration(
-                      hintText: 'e.g. Morning Squad',
-                      errorText: errorText,
-                      filled: true,
-                      fillColor: const Color(0xFFFAFCFB),
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        borderSide: const BorderSide(color: Color(0xFFE6ECE8), width: 1.5),
-                      ),
-                      focusedBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        borderSide: const BorderSide(color: Color(0xFF00D09E), width: 1.5),
-                      ),
-                    ),
+                    errorText: errorText,
+                    onChanged: (_) {
+                      if (errorText != null) {
+                        setModalState(() => errorText = null);
+                      }
+                    },
                   ),
                   const SizedBox(height: 14),
-
-                  // 2. Target Difficulty
-                  const Text(
-                    'Target Difficulty',
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF1A1D1E)),
-                  ),
-                  const SizedBox(height: 6),
-                  _buildDifficultyOption(
-                    title: 'Beginner',
-                    desc: '3 sets • 8–10 reps • 45s rest (Light)',
-                    isSelected: selectedDifficulty == 'Beginner',
-                    onTap: () => setModalState(() => selectedDifficulty = 'Beginner'),
-                  ),
-                  const SizedBox(height: 6),
-                  _buildDifficultyOption(
-                    title: 'Intermediate',
-                    desc: '3 sets • 15 reps • 30s rest (Moderate)',
-                    isSelected: selectedDifficulty == 'Intermediate',
-                    onTap: () => setModalState(() => selectedDifficulty = 'Intermediate'),
-                  ),
-                  const SizedBox(height: 6),
-                  _buildDifficultyOption(
-                    title: 'Advanced',
-                    desc: '4 sets • 20 reps • 20s rest (Intense)',
-                    isSelected: selectedDifficulty == 'Advanced',
-                    onTap: () => setModalState(() => selectedDifficulty = 'Advanced'),
+                  GroupDifficultySelector(
+                    selectedDifficulty: selectedDifficulty,
+                    onSelected: (diff) =>
+                        setModalState(() => selectedDifficulty = diff),
                   ),
                   const SizedBox(height: 14),
-
-                  // 3. Auto Tier Capacity Info (Max Members per Tier)
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFFAFCFB),
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: const Color(0xFFE6ECE8), width: 1.5),
-                    ),
-                    child: Wrap(
-                      alignment: WrapAlignment.spaceBetween,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      spacing: 8,
-                      runSpacing: 6,
-                      children: [
-                        const Text(
-                          'Group Capacity',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color: Color(0xFF1A1D1E),
-                          ),
-                        ),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF00D09E),
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: Text(
-                            _userProgress.isPro
-                                ? 'Pro Tier • Up to 10 Members'
-                                : 'Free Tier • Up to 4 Members',
-                            style: const TextStyle(
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.w700,
-                              color: Colors.white,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-
+                  GroupCapacityBanner(isPro: _userProgress.isPro),
                   const SizedBox(height: 18),
-
-                  // Submit Button
                   SizedBox(
                     width: double.infinity,
                     height: 46,
                     child: ElevatedButton(
                       onPressed: () async {
                         final gName = nameController.text.trim();
-                        if (gName.isEmpty) {
-                          setModalState(() => errorText = 'Group name cannot be empty');
+                        final nameError =
+                            GroupInputValidator.validateGroupName(gName);
+                        if (nameError != null) {
+                          setModalState(() => errorText = nameError);
                           return;
                         }
 
@@ -1019,7 +910,8 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
                         _navigateToTab(1);
                         ScaffoldMessenger.of(context).showSnackBar(
                           SnackBar(
-                            content: Text('Group "$gName" created! Invite code: ${_userProgress.inviteCode}'),
+                            content: Text(
+                                'Group "$gName" created! Invite code: ${_userProgress.inviteCode}'),
                             backgroundColor: AppColors.primaryDark,
                           ),
                         );
@@ -1028,9 +920,12 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
                         backgroundColor: const Color(0xFF00D09E),
                         foregroundColor: Colors.white,
                         elevation: 0,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14)),
                       ),
-                      child: const Text('Create Group', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+                      child: const Text('Create Group',
+                          style: TextStyle(
+                              fontSize: 14, fontWeight: FontWeight.w700)),
                     ),
                   ),
                 ],
@@ -1042,79 +937,19 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     );
   }
 
-  Widget _buildDifficultyOption({
-    required String title,
-    required String desc,
-    required bool isSelected,
-    required VoidCallback onTap,
-  }) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        decoration: BoxDecoration(
-          color: isSelected ? Colors.white : const Color(0xFFFAFCFB),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: isSelected ? const Color(0xFF00D09E) : const Color(0xFFE6ECE8),
-            width: isSelected ? 2.0 : 1.5,
-          ),
-        ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Color(0xFF1A1D1E)),
-                ),
-                Text(
-                  desc,
-                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w500, color: Color(0xFF6B7280)),
-                ),
-              ],
-            ),
-            Container(
-              width: 18,
-              height: 18,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: isSelected ? const Color(0xFF00D09E) : Colors.transparent,
-                border: Border.all(
-                  color: isSelected ? const Color(0xFF00D09E) : const Color(0xFFCBD5E1),
-                  width: 2,
-                ),
-              ),
-              child: isSelected
-                  ? const Center(child: Icon(Icons.circle, size: 6, color: Colors.white))
-                  : null,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   Future<String?> _joinGroupByCode(String rawCode) async {
     if (_userProgress.hasGroup) {
-      return 'Anda sudah memiliki grup workout';
+      return "You're already in a workout group.";
     }
     final remainingCooldown = _userProgress.remainingCooldownDays();
     if (remainingCooldown > 0) {
-      return 'Anda belum bisa bergabung grup selama $remainingCooldown hari';
+      return 'You can join a new group in $remainingCooldown more ${remainingCooldown == 1 ? 'day' : 'days'}.';
     }
 
-    final inputCode = rawCode.trim().toUpperCase();
-    if (inputCode.isEmpty) {
-      return 'Invite code cannot be empty';
-    }
-    if (inputCode == 'FULL99') {
-      return 'Grup sudah penuh (Max 4 members reached)';
-    }
-    if (inputCode == 'WAIT07') {
-      return 'Anda belum bisa bergabung grup selama 7 hari';
+    final inputCode = GroupInputValidator.normalizeInviteCode(rawCode);
+    final validationError = GroupInputValidator.validateInviteCode(inputCode);
+    if (validationError != null) {
+      return validationError;
     }
 
     final savedPersonal = _effectivePersonalStreak;
@@ -1141,31 +976,11 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         _navigateToTab(1);
         return null;
       }
-      if (!res.fallbackAllowed) {
-        return res.errorMessage ?? 'Invalid code.';
-      }
+      return res.errorMessage ??
+          "We couldn't find that group code. Double-check with your group leader!";
     }
 
-    if (inputCode == 'WOK-882' || inputCode.startsWith('WOK-')) {
-      final updated = _userProgress.copyWith(
-        hasGroup: true,
-        groupName: 'gerup ketat',
-        isLeader: false,
-        inviteCode: inputCode,
-        memberCount: 3,
-        maxMembers: 4,
-        isUserCompleted: false,
-        personalStreakDays: savedPersonal,
-        clearCooldown: true,
-        groupCreatedAt: _userProgress.groupCreatedAt ?? DateTime.now(),
-      );
-      await _updateUserProgress(updated);
-      if (!mounted) return null;
-      _navigateToTab(1);
-      return null;
-    }
-
-    return 'Invalid invite code. Check with your group leader.';
+    return "Can't connect right now. Make sure you're signed in and online, then try again.";
   }
 
   Future<String?> _createGroupAction({
@@ -1174,11 +989,12 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     required int capacity,
   }) async {
     if (_userProgress.hasGroup) {
-      return 'Anda sudah memiliki grup workout';
+      return "You're already in a workout group.";
     }
     final cleanName = name.trim();
-    if (cleanName.isEmpty) {
-      return 'Group name cannot be empty';
+    final validationError = GroupInputValidator.validateGroupName(cleanName);
+    if (validationError != null) {
+      return validationError;
     }
 
     final savedPersonal = _effectivePersonalStreak;
@@ -1219,7 +1035,8 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         return null;
       }
       if (!res.fallbackAllowed) {
-        return res.errorMessage ?? 'Gagal membuat grup di Firestore.';
+        return res.errorMessage ??
+            "Couldn't create the group right now. Check your connection and try again.";
       }
     }
 
@@ -1262,7 +1079,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     final updated = _userProgress.copyWith(
       hasGroup: false,
       isLeader: false,
-      groupName: 'gerup ketat',
+      groupName: '',
       inviteCode: '',
       streakDays: _userProgress.personalStreakDays,
       groupBestStreakDays: 0,
@@ -1285,7 +1102,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
-        content: Text('You have left the group (7-day cooldown active).'),
+        content: Text('You left the group. You can join a new group in 7 days.'),
         backgroundColor: Colors.redAccent,
       ),
     );
@@ -1297,7 +1114,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     if (err == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: const Text('Successfully joined group streak'),
+          content: const Text('You joined the group!'),
           backgroundColor: const Color(0xFF1A1D1E),
           behavior: SnackBarBehavior.floating,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
@@ -1385,7 +1202,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
             ),
             SizedBox(width: 14),
             Expanded(
-              child: Text('Menyiapkan transaksi Midtrans Sandbox...'),
+              child: Text('Setting up checkout...'),
             ),
           ],
         ),
@@ -1424,7 +1241,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Gagal terhubung ke Midtrans Sandbox.'),
+            content: Text("Couldn't reach checkout right now. Check your connection and try again."),
           ),
         );
       }
@@ -1536,6 +1353,13 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
             : ((_cloudMembers!.isNotEmpty &&
                     _cloudMembers!.every((m) => m.isDone)) ||
                 (_cloudIsStreakRestoredToday ?? false)),
+        isPastDeadline: _userProgress.hasGroup
+            ? _isCloudPastDeadline(DateTime.now())
+            : null,
+        isRestoreDeadlineExpired: _userProgress.hasGroup
+            ? _isCloudRestoreWindowExpired(DateTime.now())
+            : null,
+        isStreakRestoredToday: _cloudIsStreakRestoredToday,
         onToggleWorkout: _onToggleWorkout,
         onAdvanceDay: _userProgress.hasGroup ? null : _onAdvanceDay,
         onViewGroup: _switchToGroupTab,

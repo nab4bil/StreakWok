@@ -19,10 +19,18 @@ enum ExerciseStage {
   holdGood,
 }
 
+/// Real-time camera & subject tracking state surfaced honestly in the UI.
+enum PoseTrackingStatus {
+  noPerson,
+  poorFramingOrLighting,
+  bodyDetected,
+}
+
 class PoseAnalysisResult {
   final bool repIncremented;
   final bool isHoldingForm;
   final ExerciseStage stage;
+  final PoseTrackingStatus trackingStatus;
   final String feedbackMessage;
   final double? primaryAngle;
   final double confidence;
@@ -31,6 +39,7 @@ class PoseAnalysisResult {
     this.repIncremented = false,
     this.isHoldingForm = false,
     required this.stage,
+    this.trackingStatus = PoseTrackingStatus.bodyDetected,
     required this.feedbackMessage,
     this.primaryAngle,
     this.confidence = 0.0,
@@ -202,6 +211,12 @@ class ExercisePoseAnalyzer {
 
   PoseAnalysisResult analyze(PoseLandmarkResult result, {DateTime? now}) {
     final timestamp = now ?? result.timestamp;
+    if (result.landmarks.isEmpty || result.detectedPersonCount == 0) {
+      return _missingPose(
+        'Step into frame so your full body is visible',
+        trackingStatus: PoseTrackingStatus.noPerson,
+      );
+    }
     final byId = <int, LandmarkPoint>{
       for (final p in result.landmarks) p.id: p,
     };
@@ -939,7 +954,10 @@ class ExercisePoseAnalyzer {
     _holdConfirmStreak = 0;
   }
 
-  PoseAnalysisResult _missingPose(String prompt) {
+  PoseAnalysisResult _missingPose(
+    String prompt, {
+    PoseTrackingStatus trackingStatus = PoseTrackingStatus.poorFramingOrLighting,
+  }) {
     _missingPoseFrames++;
     _resetStreaks();
     if (_missingPoseFrames > maxMissingFramesBeforeReset) {
@@ -948,6 +966,7 @@ class ExercisePoseAnalyzer {
     return PoseAnalysisResult(
       isHoldingForm: false,
       stage: ExerciseStage.waitingForPose,
+      trackingStatus: trackingStatus,
       feedbackMessage: prompt,
     );
   }

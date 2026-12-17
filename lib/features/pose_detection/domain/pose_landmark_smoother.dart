@@ -48,6 +48,8 @@ class PoseLandmarkSmoother {
       return PoseLandmarkResult(
         landmarks: const [],
         confidenceScore: result.confidenceScore,
+        detectedPersonCount: result.detectedPersonCount,
+        subjectChanged: result.subjectChanged,
         timestamp: result.timestamp,
       );
     }
@@ -149,6 +151,8 @@ class PoseLandmarkSmoother {
     return PoseLandmarkResult(
       landmarks: output,
       confidenceScore: result.confidenceScore,
+      detectedPersonCount: result.detectedPersonCount,
+      subjectChanged: result.subjectChanged,
       timestamp: result.timestamp,
     );
   }

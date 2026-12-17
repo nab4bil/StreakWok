@@ -15,9 +15,9 @@ class GroupHistoryScreen extends StatefulWidget {
 
   const GroupHistoryScreen({
     super.key,
-    this.groupName = 'gerup ketat',
+    this.groupName = 'Workout Group',
     this.isLeader = false,
-    this.userName = 'rudi musikal',
+    this.userName = 'User',
     this.isUserCompleted = false,
     this.historyEntries = const [],
     this.groupLogs = const [],

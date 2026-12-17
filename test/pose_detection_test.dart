@@ -535,7 +535,10 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
 
-      expect(find.text('Izinkan akses kamera untuk memulai latihan.'), findsOneWidget);
+      expect(
+        find.text('Allow camera access so StreakWok can count your reps in real time.'),
+        findsOneWidget,
+      );
       expect(find.byKey(const Key('retry_camera_permission_btn')), findsOneWidget);
     });
 
@@ -567,7 +570,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
 
-      expect(find.text('Kamera Tidak Tersedia'), findsOneWidget);
+      expect(find.text('Camera Unavailable'), findsOneWidget);
       expect(find.text('+1 Rep (Tap / Detected)'), findsNothing);
       expect(find.text('Manual +1 Rep'), findsNothing);
     });

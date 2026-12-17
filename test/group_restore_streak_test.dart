@@ -45,7 +45,7 @@ void main() {
       expect(find.byKey(const Key('restore_streak_btn')), findsNothing);
 
       // Success SnackBar is shown
-      expect(find.text('Streak restored! 2 restores left this month.'), findsOneWidget);
+      expect(find.text('Streak saved! 2 monthly saves left.'), findsOneWidget);
     });
 
     testWidgets('1b. Canceling restore dialog does not deduct restore quota (UC-12 Alternative Flow)', (WidgetTester tester) async {
@@ -95,7 +95,7 @@ void main() {
       await tester.tap(find.byKey(const Key('restore_streak_btn')));
       await tester.pumpAndSettle();
 
-      expect(find.textContaining('Waktu habis'), findsOneWidget);
+      expect(find.textContaining("Time's up!"), findsOneWidget);
       expect(find.text('3 / 3'), findsOneWidget);
     });
 

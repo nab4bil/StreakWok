@@ -211,8 +211,8 @@ void main() {
     });
   });
 
-  group('UC-07 Full Group & UC-04 Guard', () {
-    testWidgets('FULL99 code shows Grup sudah penuh message', (tester) async {
+  group('UC-07 Invite Code Validation & Debug Preset Removal', () {
+    testWidgets('Removed debug preset FULL99 fails 7-character WOK-123 validation cleanly', (tester) async {
       tester.view.physicalSize = const Size(1080, 2400);
       tester.view.devicePixelRatio = 2.625;
       addTearDown(() => tester.view.resetPhysicalSize());
@@ -241,7 +241,10 @@ void main() {
       await tester.tap(joinBtn);
       await tester.pumpAndSettle();
 
-      expect(find.textContaining('Grup sudah penuh'), findsOneWidget);
+      expect(
+        find.text('Use the 7-character format like WOK-123.'),
+        findsOneWidget,
+      );
     });
 
     testWidgets('Lunges doubles target reps per leg (16/30/40) and displays per-leg indicator', (tester) async {

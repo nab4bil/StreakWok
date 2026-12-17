@@ -7,6 +7,8 @@ import '../../../core/navigation/slide_page_route.dart';
 import '../../../core/services/firebase_sync_service.dart';
 import '../../../core/widgets/user_avatar.dart';
 import '../../auth/presentation/login_screen.dart';
+import '../../help/presentation/help_faq_screen.dart';
+import 'about_app_screen.dart';
 import 'upgrade_pro_sheet.dart';
 
 class ProfileScreen extends StatefulWidget {
@@ -30,7 +32,7 @@ class ProfileScreen extends StatefulWidget {
     this.profilePhoto,
     this.googlePhotoUrl,
     this.hasGroup = false,
-    this.groupName = 'gerup ketat',
+    this.groupName = '',
     this.isPro = false,
     this.restoresLeft = 3,
     this.onUpgradePro,
@@ -289,7 +291,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         runSpacing: 4,
                         children: [
                           Text(
-                            '${widget.restoresLeft} / 5 Restores',
+                            '${widget.restoresLeft} / 5 Monthly Saves',
                             style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF1A1D1E)),
                           ),
                           const Text('•', style: TextStyle(color: Color(0xFF9CA3AF))),
@@ -415,9 +417,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
             const SizedBox(height: 24),
 
-            // SECTION: APP PREFERENCES
+            // SECTION: SUPPORT & APP
             const Text(
-              'Preferences & Engine',
+              'Support & App',
               style: TextStyle(
                 fontSize: 14,
                 fontWeight: FontWeight.w800,
@@ -434,22 +436,32 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ),
               child: Column(
                 children: [
-                  _buildDetailRow(
-                    icon: Icons.camera_alt_outlined,
-                    label: 'Pose Estimation',
-                    value: 'MediaPipe Native Engine',
+                  _buildNavigationRow(
+                    key: const Key('profile_help_faq_btn'),
+                    icon: Icons.help_outline_rounded,
+                    label: 'Help & FAQ',
+                    subtitle: 'Camera setup, streak rules & quick tips',
+                    onTap: () {
+                      Navigator.of(context).push(
+                        SlidePageRoute(
+                          builder: (_) => const HelpFaqScreen(),
+                        ),
+                      );
+                    },
                   ),
                   const Divider(height: 1, color: Color(0xFFF1F5F3)),
-                  _buildDetailRow(
-                    icon: Icons.cloud_done_outlined,
-                    label: 'Cloud Sync',
-                    value: 'Real-time Firebase',
-                  ),
-                  const Divider(height: 1, color: Color(0xFFF1F5F3)),
-                  _buildDetailRow(
+                  _buildNavigationRow(
+                    key: const Key('profile_about_app_btn'),
                     icon: Icons.info_outline_rounded,
-                    label: 'App Version',
-                    value: '1.0.0 (IPPL Milestone)',
+                    label: 'About StreakWok',
+                    subtitle: 'Version & app details',
+                    onTap: () {
+                      Navigator.of(context).push(
+                        SlidePageRoute(
+                          builder: (_) => const AboutAppScreen(),
+                        ),
+                      );
+                    },
                   ),
                 ],
               ),
@@ -481,6 +493,58 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ),
             ),
             const SizedBox(height: 24),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildNavigationRow({
+    Key? key,
+    required IconData icon,
+    required String label,
+    required String subtitle,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      key: key,
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(18),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        child: Row(
+          children: [
+            Icon(icon, size: 20, color: const Color(0xFF00A87A)),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    label,
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF1A1D1E),
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    subtitle,
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w500,
+                      color: Color(0xFF6B7280),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const Icon(
+              Icons.chevron_right_rounded,
+              size: 20,
+              color: Color(0xFF9CA3AF),
+            ),
           ],
         ),
       ),

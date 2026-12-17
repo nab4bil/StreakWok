@@ -35,7 +35,7 @@ Future<String?> promptSandboxServerKeyIfNeeded(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const Text(
-                'Masukkan Server Key Sandbox dari dashboard.sandbox.midtrans.com (Settings > Access Keys). Key ini hanya disimpan lokal untuk testing Sandbox.',
+                'Enter your Midtrans Sandbox Server Key from dashboard.sandbox.midtrans.com (Settings > Access Keys). This key is only saved locally for testing.',
                 style: TextStyle(
                   fontSize: 12,
                   color: AppColors.textMuted,
@@ -71,7 +71,7 @@ Future<String?> promptSandboxServerKeyIfNeeded(
               final raw = controller.text.trim();
               if (!MidtransSandboxService.isValidSandboxServerKey(raw)) {
                 setDialogState(() {
-                  errorText = 'Format key harus diawali SB-Mid-server-...';
+                  errorText = 'Key must start with SB-Mid-server-...';
                 });
                 return;
               }
@@ -147,7 +147,7 @@ class _MidtransCheckoutScreenState extends State<MidtransCheckoutScreen> {
                   ..showSnackBar(
                     const SnackBar(
                       content: Text(
-                        'Gunakan metode VA / QRIS / simulator langsung di halaman Sandbox.',
+                        'Use VA, QRIS, or the simulator right here on the Sandbox checkout page.',
                       ),
                     ),
                   );
@@ -213,7 +213,7 @@ class _MidtransCheckoutScreenState extends State<MidtransCheckoutScreen> {
           ..showSnackBar(
             SnackBar(
               content: Text(
-                'Status saat ini: ${status.transactionStatus}. Selesaikan pembayaran Sandbox lalu tekan Cek Status.',
+                'Current status: ${status.transactionStatus}. Finish payment first, then tap Check Status.',
               ),
               backgroundColor: const Color(0xFF1A1D1E),
             ),
@@ -309,7 +309,7 @@ class _MidtransCheckoutScreenState extends State<MidtransCheckoutScreen> {
                       )
                     : const Icon(Icons.verified_outlined, size: 16),
                 label: const Text(
-                  'Cek Status',
+                  'Check Status',
                   style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12),
                 ),
               ),

@@ -310,8 +310,9 @@ void main() {
       expect(find.text('tono hardija'), findsNothing);
     });
 
-    test('UC-01 friendlyLoginError returns SDD offline message on network failures', () {
-      const expected = 'Sistem gagal terhubung, periksa jaringan Anda';
+    test('UC-01 friendlyLoginError returns friendly offline message on network failures', () {
+      const expected =
+          "Can't connect right now. Check your internet and try again.";
 
       expect(
         FirebaseSyncService.friendlyLoginError(const SocketException('No route to host')),

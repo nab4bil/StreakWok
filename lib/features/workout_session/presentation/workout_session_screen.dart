@@ -8,7 +8,9 @@ import 'package:flutter/services.dart';
 import 'package:lottie/lottie.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/navigation/slide_page_route.dart';
+import '../../../core/services/camera_permission_helper.dart';
 import '../../dashboard/domain/workout_plan_model.dart';
+import '../../help/presentation/help_faq_screen.dart';
 import '../../pose_detection/data/camera_image_converter.dart';
 import '../../pose_detection/data/mlkit_pose_detector.dart';
 import '../../pose_detection/domain/exercise_pose_analyzer.dart';
@@ -167,6 +169,10 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
   Size _latestImageSize = Size.zero;
   String _poseFeedback = 'Show full body in camera view';
   ExerciseStage _poseStage = ExerciseStage.waitingForPose;
+  PoseTrackingStatus _trackingStatus = PoseTrackingStatus.noPerson;
+  int _untrackedPoseSeconds = 0;
+  bool _isCameraPermanentlyDenied = false;
+  bool _isManualFallbackEnabled = false;
   bool _repJustCountedFlash = false;
   Timer? _repFlashTimer;
   bool _isHoldingPlankForm = false;
@@ -182,6 +188,7 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
 
   bool get _shouldShowManualActionButton =>
       _cameraState == _CameraPipelineState.fallbackSimulation ||
+      _isManualFallbackEnabled ||
       (kDebugMode &&
           _showDebugManualControls &&
           _cameraState == _CameraPipelineState.active);
@@ -335,6 +342,7 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
     }
 
     try {
+      unawaited(CameraPermissionHelper.markCameraRequested());
       final cameras = _cameras.isNotEmpty
           ? _cameras
           : WorkoutSessionScreen.selectPrimaryCameras(await availableCameras());
@@ -385,6 +393,9 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
       setState(() {
         _cameraController = controller;
         _cameraState = _CameraPipelineState.active;
+        _isCameraPermanentlyDenied = false;
+        _trackingStatus = PoseTrackingStatus.noPerson;
+        _untrackedPoseSeconds = 0;
       });
     } on CameraException catch (e) {
       if (_isDisposed || !mounted) return;
@@ -393,6 +404,16 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
         setState(() {
           _cameraState = _CameraPipelineState.permissionDenied;
         });
+        final permState =
+            await CameraPermissionHelper.checkCameraPermissionState();
+        if (_isDisposed || !mounted) return;
+        final isPermanent =
+            permState == CameraPermissionState.permanentlyDenied;
+        if (isPermanent != _isCameraPermanentlyDenied) {
+          setState(() {
+            _isCameraPermanentlyDenied = isPermanent;
+          });
+        }
       } else {
         setState(() {
           _cameraState = _CameraPipelineState.cameraUnavailable;
@@ -426,6 +447,8 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
       _latestLandmarks = const [];
       _latestImageSize = Size.zero;
       _poseStage = ExerciseStage.waitingForPose;
+      _trackingStatus = PoseTrackingStatus.noPerson;
+      _untrackedPoseSeconds = 0;
       _repJustCountedFlash = false;
       _isHoldingPlankForm = false;
       _multiplePeopleDetected = false;
@@ -529,6 +552,10 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
         _latestImageSize = converted.uprightImageSize;
         _poseFeedback = analysis.feedbackMessage;
         _poseStage = analysis.stage;
+        _trackingStatus = analysis.trackingStatus;
+        if (analysis.trackingStatus == PoseTrackingStatus.bodyDetected) {
+          _untrackedPoseSeconds = 0;
+        }
         _isHoldingPlankForm = analysis.isHoldingForm;
         _multiplePeopleDetected = poseResult.detectedPersonCount > 1;
         _lastPlankHoldAt = analysis.isHoldingForm ? now : null;
@@ -556,6 +583,11 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     super.didChangeAppLifecycleState(state);
+    if (state == AppLifecycleState.resumed &&
+        _cameraState == _CameraPipelineState.permissionDenied) {
+      unawaited(_recheckPermissionAfterResume());
+      return;
+    }
     if (state == AppLifecycleState.inactive ||
         state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) {
@@ -573,6 +605,14 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
         unawaited(_pauseBgmSafely());
         unawaited(_pauseCameraPreviewSafely());
       }
+    }
+  }
+
+  Future<void> _recheckPermissionAfterResume() async {
+    final permState = await CameraPermissionHelper.checkCameraPermissionState();
+    if (_isDisposed || !mounted) return;
+    if (permState == CameraPermissionState.granted) {
+      await _initCamera();
     }
   }
 
@@ -624,6 +664,9 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
     _previousLandmarks = const [];
     _latestLandmarks = const [];
     _poseStage = ExerciseStage.waitingForPose;
+    _trackingStatus = PoseTrackingStatus.noPerson;
+    _untrackedPoseSeconds = 0;
+    _isManualFallbackEnabled = false;
     _repJustCountedFlash = false;
     _repFlashTimer?.cancel();
     _isHoldingPlankForm = false;
@@ -686,6 +729,14 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
       if (!_isPaused && !_isCancelDialogOpen) {
         setState(() {
           _totalElapsedSeconds++;
+          if (_phase == WorkoutSessionPhase.active &&
+              _cameraState == _CameraPipelineState.active) {
+            if (_trackingStatus != PoseTrackingStatus.bodyDetected) {
+              _untrackedPoseSeconds++;
+            } else {
+              _untrackedPoseSeconds = 0;
+            }
+          }
           final isPlankHoldingLive = _hasFreshPlankHold;
           if (_cameraState == _CameraPipelineState.active &&
               _isHoldingPlankForm &&
@@ -1005,8 +1056,18 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
     }
   }
 
-  // UC-09 Exception Flow: Camera denied or unavailable on device
+  // UC-09 Exception Flow: Camera denied (temporary vs permanent) or unavailable
   Widget _buildCameraPermissionDeniedView({bool isUnavailable = false}) {
+    final bool isPermanent = !isUnavailable && _isCameraPermanentlyDenied;
+    final String titleText = isUnavailable
+        ? 'Camera Unavailable'
+        : (isPermanent ? 'Camera Permission Blocked' : 'Camera Access Needed');
+    final String bodyText = isUnavailable
+        ? 'We need your camera to track your workout form. Make sure no other app is using it, then try again.'
+        : (isPermanent
+            ? 'Camera access is blocked in your phone settings. Open App Settings > Permissions > Camera, turn it on, then head back here.'
+            : 'Allow camera access so StreakWok can count your reps in real time.');
+
     return Center(
       key: ValueKey(
         isUnavailable ? 'camera_unavailable_view' : 'camera_permission_denied_view',
@@ -1040,7 +1101,7 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
                 ),
                 const SizedBox(height: 18),
                 Text(
-                  isUnavailable ? 'Kamera Tidak Tersedia' : 'Akses Kamera Diperlukan',
+                  titleText,
                   textAlign: TextAlign.center,
                   style: const TextStyle(
                     fontSize: 19,
@@ -1050,37 +1111,78 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  isUnavailable
-                      ? 'Kamera diperlukan untuk validasi pose latihan. Pastikan tidak dipakai aplikasi lain lalu coba lagi.'
-                      : 'Izinkan akses kamera untuk memulai latihan.',
+                  bodyText,
                   textAlign: TextAlign.center,
                   style: const TextStyle(
-                    fontSize: 13,
+                    fontSize: 14,
                     color: AppColors.textMuted,
-                    height: 1.4,
+                    height: 1.45,
                   ),
                 ),
                 const SizedBox(height: 22),
-                SizedBox(
-                  width: double.infinity,
-                  height: 48,
-                  child: ElevatedButton(
-                    key: const Key('retry_camera_permission_btn'),
-                    onPressed: () => _initCamera(),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.primary,
-                      foregroundColor: Colors.white,
-                      elevation: 0,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14),
+                if (isPermanent) ...[
+                  SizedBox(
+                    width: double.infinity,
+                    height: 48,
+                    child: ElevatedButton.icon(
+                      key: const Key('open_app_settings_btn'),
+                      onPressed: () => CameraPermissionHelper.openAppSettings(),
+                      icon: const Icon(Icons.settings_outlined, size: 18),
+                      label: const Text(
+                        'Open App Settings',
+                        style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                      ),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.primary,
+                        foregroundColor: Colors.white,
+                        elevation: 0,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
                       ),
                     ),
-                    child: Text(
-                      isUnavailable ? 'Coba Lagi' : 'Izinkan Akses Kamera',
-                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                  ),
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 46,
+                    child: OutlinedButton(
+                      key: const Key('retry_camera_permission_btn'),
+                      onPressed: () => _initCamera(),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.textMain,
+                        side: const BorderSide(color: AppColors.border, width: 1.5),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      child: const Text(
+                        'Try Again',
+                        style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                      ),
                     ),
                   ),
-                ),
+                ] else
+                  SizedBox(
+                    width: double.infinity,
+                    height: 48,
+                    child: ElevatedButton(
+                      key: const Key('retry_camera_permission_btn'),
+                      onPressed: () => _initCamera(),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.primary,
+                        foregroundColor: Colors.white,
+                        elevation: 0,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      child: Text(
+                        isUnavailable ? 'Try Again' : 'Allow Camera Access',
+                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                      ),
+                    ),
+                  ),
                 const SizedBox(height: 8),
                 TextButton(
                   onPressed: () async {
@@ -1098,10 +1200,11 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
                     );
                   },
                   child: const Text(
-                    'Kembali',
+                    'Go Back',
                     style: TextStyle(
                       color: AppColors.textMuted,
                       fontWeight: FontWeight.w700,
+                      fontSize: 14,
                     ),
                   ),
                 ),
@@ -1363,6 +1466,160 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
     );
   }
 
+  Future<void> _openCameraHelp() async {
+    final wasPaused = _isPaused;
+    if (!wasPaused && _phase == WorkoutSessionPhase.active) {
+      setState(() => _isPaused = true);
+      unawaited(_pauseBgmSafely());
+      unawaited(_pauseCameraPreviewSafely());
+    }
+    await Navigator.of(context).push(
+      SlidePageRoute(
+        builder: (_) => const HelpFaqScreen(initialSection: HelpFaqSection.camera),
+      ),
+    );
+    if (!mounted || _isDisposed) return;
+    if (!wasPaused && _isPaused) {
+      setState(() => _isPaused = false);
+      unawaited(_resumeBgmSafely());
+      unawaited(_resumeCameraPreviewSafely());
+    }
+  }
+
+  Future<void> _showFallbackOptionsDialog() async {
+    if (_isCancelDialogOpen || _phase != WorkoutSessionPhase.active) return;
+    setState(() => _isCancelDialogOpen = true);
+
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        key: const Key('workout_fallback_dialog'),
+        backgroundColor: Colors.white,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: const BorderSide(color: AppColors.border, width: 1.5),
+        ),
+        title: const Row(
+          children: [
+            Icon(Icons.support_rounded, color: AppColors.primary, size: 24),
+            SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Trouble with tracking?',
+                style: TextStyle(
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.textMain,
+                  fontSize: 18,
+                ),
+              ),
+            ),
+          ],
+        ),
+        content: Text(
+          'If lighting or room space makes it hard to track $_currentExerciseName, you can count reps manually or skip to the next exercise.',
+          style: const TextStyle(
+            fontSize: 14,
+            color: AppColors.textMuted,
+            height: 1.45,
+          ),
+        ),
+        actions: [
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SizedBox(
+                width: double.infinity,
+                height: 46,
+                child: ElevatedButton.icon(
+                  key: const Key('confirm_manual_mode_btn'),
+                  onPressed: () => Navigator.of(dialogContext).pop('manual'),
+                  icon: const Icon(Icons.touch_app_rounded, size: 18),
+                  label: Text(
+                    _isManualFallbackEnabled
+                        ? 'Keep Manual Controls On'
+                        : 'Log Reps Manually',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 14,
+                    ),
+                  ),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.primary,
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                height: 46,
+                child: OutlinedButton.icon(
+                  key: const Key('confirm_skip_exercise_btn'),
+                  onPressed: () => Navigator.of(dialogContext).pop('skip'),
+                  icon: const Icon(Icons.skip_next_rounded, size: 18),
+                  label: const Text(
+                    'Skip Exercise',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 14,
+                    ),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    backgroundColor: const Color(0xFFFFF7ED),
+                    foregroundColor: const Color(0xFFC2410C),
+                    side: const BorderSide(color: Color(0xFFFED7AA), width: 1.5),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 6),
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(null),
+                child: const Text(
+                  'Keep Using Camera',
+                  style: TextStyle(
+                    color: AppColors.textMuted,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 14,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+
+    if (!mounted || _isDisposed) return;
+    setState(() => _isCancelDialogOpen = false);
+
+    if (choice == 'manual') {
+      setState(() => _isManualFallbackEnabled = true);
+    } else if (choice == 'skip') {
+      final skippedName = _currentExerciseName;
+      _onCompleteCurrentExercise();
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+          ..clearSnackBars()
+          ..showSnackBar(
+            SnackBar(
+              content: Text('Skipped $skippedName'),
+              backgroundColor: const Color(0xFF1A1D1E),
+              behavior: SnackBarBehavior.floating,
+              duration: const Duration(seconds: 2),
+            ),
+          );
+      }
+    }
+  }
+
   Widget _buildSessionHeaderBar({bool compact = false}) {
     final progressLabel = _totalSets > 1
         ? 'Set $_currentSet/$_totalSets • Exercise ${_currentExerciseIndex + 1} of ${_exercises.length}'
@@ -1370,8 +1627,8 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
 
     return Container(
       padding: EdgeInsets.symmetric(
-        horizontal: compact ? 8 : 18,
-        vertical: compact ? 6 : 12,
+        horizontal: compact ? 8 : 12,
+        vertical: compact ? 6 : 10,
       ),
       decoration: const BoxDecoration(
         color: AppColors.background,
@@ -1411,7 +1668,7 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
-                    fontSize: 12,
+                    fontSize: 13,
                     fontWeight: FontWeight.w600,
                     color: AppColors.textMuted,
                   ),
@@ -1419,7 +1676,27 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
               ],
             ),
           ),
+          IconButton(
+            key: const Key('workout_help_btn'),
+            onPressed: _openCameraHelp,
+            tooltip: 'Camera Help',
+            icon: const Icon(
+              Icons.help_outline_rounded,
+              color: AppColors.textMuted,
+              size: 22,
+            ),
+          ),
           _buildAudioToggleButton(),
+          IconButton(
+            key: const Key('workout_pause_btn'),
+            onPressed: _togglePause,
+            tooltip: 'Pause',
+            icon: const Icon(
+              Icons.pause_circle_outline_rounded,
+              color: AppColors.textMain,
+              size: 25,
+            ),
+          ),
         ],
       ),
     );
@@ -1438,51 +1715,128 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
     );
   }
 
+  ({String label, Color bgColor, Color borderColor, Color dotColor, Color textColor})
+      _resolveCameraStatusBadge() {
+    if (_cameraState == _CameraPipelineState.initializing) {
+      return (
+        label: 'Loading camera...',
+        bgColor: const Color(0xFFF3F4F6),
+        borderColor: const Color(0xFFD1D5DB),
+        dotColor: const Color(0xFF6B7280),
+        textColor: const Color(0xFF374151),
+      );
+    }
+    if (_cameraState == _CameraPipelineState.fallbackSimulation) {
+      return (
+        label: 'Practice mode',
+        bgColor: const Color(0xFFE8F9F3),
+        borderColor: const Color(0xFFBCEBDC),
+        dotColor: AppColors.primary,
+        textColor: const Color(0xFF007A58),
+      );
+    }
+    switch (_trackingStatus) {
+      case PoseTrackingStatus.noPerson:
+        return (
+          label: 'No one in frame',
+          bgColor: const Color(0xFFFEF2F2),
+          borderColor: const Color(0xFFFCA5A5),
+          dotColor: const Color(0xFFEF4444),
+          textColor: const Color(0xFFB91C1C),
+        );
+      case PoseTrackingStatus.poorFramingOrLighting:
+        return (
+          label: 'Low light / body cut off',
+          bgColor: const Color(0xFFFFFBEB),
+          borderColor: const Color(0xFFFCD34D),
+          dotColor: const Color(0xFFD97706),
+          textColor: const Color(0xFF92400E),
+        );
+      case PoseTrackingStatus.bodyDetected:
+        return (
+          label: _showDebugManualControls && kDebugMode
+              ? 'Body detected (Debug)'
+              : 'Body detected',
+          bgColor: const Color(0xFFE8F9F3),
+          borderColor: const Color(0xFFBCEBDC),
+          dotColor: AppColors.primary,
+          textColor: const Color(0xFF007A58),
+        );
+    }
+  }
+
   Widget _buildAiStatusPill() {
+    final status = _resolveCameraStatusBadge();
     return GestureDetector(
       key: const Key('ai_tracker_debug_toggle'),
       onTap: _toggleDebugManualControls,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
         decoration: BoxDecoration(
-          color: _showDebugManualControls && kDebugMode
-              ? const Color(0xFFFEF3C7)
-              : const Color(0xFFE8F9F3),
+          color: status.bgColor.withValues(alpha: 0.95),
           borderRadius: BorderRadius.circular(20),
-          border: Border.all(
-            color: _showDebugManualControls && kDebugMode
-                ? const Color(0xFFF59E0B)
-                : const Color(0xFFBCEBDC),
-          ),
+          border: Border.all(color: status.borderColor, width: 1.2),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             Container(
-              width: 8,
-              height: 8,
+              width: 9,
+              height: 9,
               decoration: BoxDecoration(
-                color: _showDebugManualControls && kDebugMode
-                    ? const Color(0xFFD97706)
-                    : AppColors.primary,
+                color: status.dotColor,
                 shape: BoxShape.circle,
               ),
             ),
-            const SizedBox(width: 6),
-            Text(
-              _showDebugManualControls && kDebugMode
-                  ? 'AI Pose Tracker Active (Debug)'
-                  : 'AI Pose Tracker Active',
-              style: TextStyle(
-                color: _showDebugManualControls && kDebugMode
-                    ? const Color(0xFFB45309)
-                    : const Color(0xFF007A58),
-                fontSize: 11,
-                fontWeight: FontWeight.w700,
+            const SizedBox(width: 7),
+            Flexible(
+              child: Text(
+                status.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: status.textColor,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w800,
+                ),
               ),
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildFramingGuidanceBanner() {
+    return Container(
+      key: const Key('framing_guidance_banner'),
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFFBEB).withValues(alpha: 0.96),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFF59E0B), width: 1.4),
+      ),
+      child: const Row(
+        children: [
+          Icon(
+            Icons.wb_sunny_outlined,
+            color: Color(0xFFB45309),
+            size: 20,
+          ),
+          SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              'Step back so your full body fits in frame and make sure the lighting is bright enough.',
+              style: TextStyle(
+                color: Color(0xFF92400E),
+                fontSize: 14,
+                fontWeight: FontWeight.w700,
+                height: 1.3,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1501,11 +1855,13 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
     });
   }
 
-  Widget _buildPoseFeedbackPill({double maxWidth = 230}) {
+  Widget _buildPoseFeedbackPill({double maxWidth = 260}) {
     final bool isTargetReached = _repJustCountedFlash ||
         _poseStage == ExerciseStage.activePhase ||
         _poseStage == ExerciseStage.holdGood ||
         _isHoldingPlankForm;
+    final bool showRawAngle =
+        kDebugMode && _showDebugManualControls && _primaryAngle != null;
 
     final pill = AnimatedContainer(
       key: const Key('pose_feedback_pill'),
@@ -1513,13 +1869,13 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
       curve: Curves.easeOut,
       constraints: BoxConstraints(maxWidth: maxWidth),
       padding: EdgeInsets.symmetric(
-        horizontal: isTargetReached ? 12 : 10,
-        vertical: isTargetReached ? 7 : 6,
+        horizontal: isTargetReached ? 14 : 12,
+        vertical: isTargetReached ? 8 : 7,
       ),
       decoration: BoxDecoration(
         color: isTargetReached
             ? const Color(0xFF00C48C)
-            : Colors.white.withValues(alpha: 0.92),
+            : const Color(0xFFF4F7F5),
         borderRadius: BorderRadius.circular(14),
         border: Border.all(
           color: isTargetReached ? const Color(0xFF008F67) : AppColors.border,
@@ -1528,8 +1884,8 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
         boxShadow: isTargetReached
             ? [
                 BoxShadow(
-                  color: const Color(0xFF00D09E).withValues(alpha: 0.45),
-                  blurRadius: 10,
+                  color: const Color(0xFF00D09E).withValues(alpha: 0.35),
+                  blurRadius: 8,
                   offset: const Offset(0, 2),
                 ),
               ]
@@ -1542,18 +1898,19 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
             const Icon(
               Icons.check_circle_rounded,
               color: Colors.white,
-              size: 16,
+              size: 18,
             ),
             const SizedBox(width: 6),
           ],
           Flexible(
             child: Text(
-              _primaryAngle != null
+              showRawAngle
                   ? '$_poseFeedback (${_primaryAngle!.round()}°)'
                   : _poseFeedback,
+              textAlign: TextAlign.center,
               style: TextStyle(
                 color: isTargetReached ? Colors.white : AppColors.textMain,
-                fontSize: isTargetReached ? 12.5 : 11.5,
+                fontSize: 14.5,
                 fontWeight: FontWeight.w800,
               ),
             ),
@@ -1565,24 +1922,24 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
     if (!_multiplePeopleDetected) return pill;
 
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.center,
       mainAxisSize: MainAxisSize.min,
       children: [
         pill,
-        const SizedBox(height: 4),
+        const SizedBox(height: 6),
         Container(
           constraints: BoxConstraints(maxWidth: maxWidth),
-          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
           decoration: BoxDecoration(
             color: const Color(0xFFFFFBEB).withValues(alpha: 0.95),
             borderRadius: BorderRadius.circular(12),
             border: Border.all(color: const Color(0xFFF59E0B)),
           ),
           child: const Text(
-            '2+ people detected • Locking main user',
+            'More than 1 person in view • Tracking you',
             style: TextStyle(
               color: Color(0xFF92400E),
-              fontSize: 10,
+              fontSize: 13,
               fontWeight: FontWeight.w700,
             ),
           ),
@@ -1621,23 +1978,23 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
 
   Widget _buildStopwatchPill() {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
       decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.92),
+        color: Colors.white.withValues(alpha: 0.94),
         borderRadius: BorderRadius.circular(20),
         border: Border.all(color: AppColors.border),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Icon(Icons.timer_outlined, color: AppColors.textMain, size: 14),
-          const SizedBox(width: 4),
+          const Icon(Icons.timer_outlined, color: AppColors.textMain, size: 16),
+          const SizedBox(width: 5),
           Text(
             _formatDuration(_totalElapsedSeconds),
             style: const TextStyle(
               color: AppColors.textMain,
-              fontSize: 12,
-              fontWeight: FontWeight.w700,
+              fontSize: 14,
+              fontWeight: FontWeight.w800,
               fontFeatures: [FontFeature.tabularFigures()],
             ),
           ),
@@ -1717,14 +2074,14 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
                 ),
                 child: Text(
                   _isHoldingPlankForm
-                      ? 'HOLDING • Timer running'
-                      : 'PAUSED • Hold valid plank form',
+                      ? 'Holding • Timer running'
+                      : 'Hold plank position to start timer',
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     color: _isHoldingPlankForm
                         ? const Color(0xFF007A58)
                         : const Color(0xFFB45309),
-                    fontSize: 11,
+                    fontSize: 14,
                     fontWeight: FontWeight.w700,
                   ),
                 ),
@@ -1814,56 +2171,97 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
               ),
             ],
 
-            // AI Tracker Status Pill & Framing Guide (Top Left inside viewport)
+            // Top Overlay Row: Honest real-time status on left, controls on right (no stacking/overlap)
             Positioned(
-              top: 14,
-              left: 14,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+              top: 12,
+              left: 12,
+              right: 12,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  _buildAiStatusPill(),
-                  const SizedBox(height: 6),
-                  _buildCameraGuideBadge(_currentExerciseName, compact: true),
-                  if (showOverlayControls &&
-                      _cameraState == _CameraPipelineState.active) ...[
-                    const SizedBox(height: 6),
-                    _buildPoseFeedbackPill(),
+                  Flexible(child: _buildAiStatusPill()),
+                  if (showOverlayControls) ...[
+                    const SizedBox(width: 8),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (switchBtn != null) ...[
+                          switchBtn,
+                          const SizedBox(width: 6),
+                        ],
+                        _buildStopwatchPill(),
+                      ],
+                    ),
                   ],
                 ],
               ),
             ),
 
-            if (showOverlayControls) ...[
+            if (showOverlayControls)
               Positioned(
-                top: 14,
+                bottom: 14,
+                left: 14,
                 right: 14,
-                child: Row(
+                child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    if (switchBtn != null) ...[
-                      switchBtn,
-                      const SizedBox(width: 6),
+                    if (_cameraState == _CameraPipelineState.active &&
+                        _untrackedPoseSeconds >= 4) ...[
+                      _buildFramingGuidanceBanner(),
+                      const SizedBox(height: 8),
                     ],
-                    _buildStopwatchPill(),
+                    _buildExerciseCounterCard(
+                      showPoseFeedback:
+                          _cameraState == _CameraPipelineState.active,
+                    ),
                   ],
                 ),
               ),
-              Positioned(
-                bottom: 16,
-                left: 16,
-                right: 16,
-                child: _buildExerciseCounterCard(),
-              ),
-            ],
           ],
         ),
       ),
     );
   }
 
-  Widget _buildManualActionButton({EdgeInsetsGeometry? padding}) {
+  Widget _buildFallbackTriggerButton({EdgeInsetsGeometry? padding}) {
     return Padding(
-      padding: padding ?? const EdgeInsets.fromLTRB(18, 0, 18, 16),
+      padding: padding ?? const EdgeInsets.fromLTRB(18, 0, 18, 12),
+      child: SizedBox(
+        width: double.infinity,
+        height: 44,
+        child: OutlinedButton.icon(
+          key: const Key('workout_fallback_btn'),
+          onPressed: _showFallbackOptionsDialog,
+          icon: const Icon(Icons.tune_rounded, size: 18),
+          label: const Text(
+            'Camera trouble? Log manually or skip',
+            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+          ),
+          style: OutlinedButton.styleFrom(
+            foregroundColor: AppColors.textMain,
+            backgroundColor: Colors.white,
+            side: const BorderSide(color: AppColors.border, width: 1.5),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildManualActionButton({EdgeInsetsGeometry? padding}) {
+    final String labelText;
+    if (_cameraState == _CameraPipelineState.fallbackSimulation) {
+      labelText = _isTimedExercise ? 'Complete Plank' : '+1 Rep (Tap / Detected)';
+    } else if (_isManualFallbackEnabled) {
+      labelText = _isTimedExercise ? 'Complete Plank (Manual)' : '+1 Rep (Manual)';
+    } else {
+      labelText = _isTimedExercise ? 'Complete Plank (Debug)' : 'Manual +1 Rep (Debug)';
+    }
+
+    return Padding(
+      padding: padding ?? const EdgeInsets.fromLTRB(18, 0, 18, 12),
       child: SizedBox(
         width: double.infinity,
         height: 50,
@@ -1878,13 +2276,7 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
           label: FittedBox(
             fit: BoxFit.scaleDown,
             child: Text(
-              _cameraState == _CameraPipelineState.fallbackSimulation
-                  ? (_isTimedExercise
-                      ? 'Complete Plank'
-                      : '+1 Rep (Tap / Detected)')
-                  : (_isTimedExercise
-                      ? 'Complete Plank (Debug)'
-                      : 'Manual +1 Rep (Debug)'),
+              labelText,
               style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
             ),
           ),
@@ -1953,9 +2345,25 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
                                         compact: true,
                                         showPoseFeedback: true,
                                       ),
+                                      if (_cameraState ==
+                                              _CameraPipelineState.active &&
+                                          _untrackedPoseSeconds >= 4) ...[
+                                        const SizedBox(height: 8),
+                                        _buildFramingGuidanceBanner(),
+                                      ],
                                       if (_shouldShowManualActionButton) ...[
                                         const SizedBox(height: 10),
                                         _buildManualActionButton(
+                                          padding: EdgeInsets.zero,
+                                        ),
+                                      ],
+                                      if (_cameraState ==
+                                              _CameraPipelineState.active ||
+                                          _cameraState ==
+                                              _CameraPipelineState
+                                                  .fallbackSimulation) ...[
+                                        const SizedBox(height: 8),
+                                        _buildFallbackTriggerButton(
                                           padding: EdgeInsets.zero,
                                         ),
                                       ],
@@ -1978,13 +2386,16 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
                 _buildSessionHeaderBar(),
                 Expanded(
                   child: Padding(
-                    padding: const EdgeInsets.fromLTRB(18, 14, 18, 14),
+                    padding: const EdgeInsets.fromLTRB(18, 12, 18, 12),
                     child: _buildCameraViewport(showOverlayControls: true),
                   ),
                 ),
                 if (_shouldShowManualActionButton)
-                  _buildManualActionButton()
-                else
+                  _buildManualActionButton(),
+                if (_cameraState == _CameraPipelineState.active ||
+                    _cameraState == _CameraPipelineState.fallbackSimulation)
+                  _buildFallbackTriggerButton()
+                else if (!_shouldShowManualActionButton)
                   const SizedBox(height: 14),
               ],
             );

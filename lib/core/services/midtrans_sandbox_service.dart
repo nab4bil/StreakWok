@@ -167,33 +167,35 @@ class MidtransSandboxService {
             body: jsonEncode(payload),
           )
           .timeout(const Duration(seconds: 20));
-    } catch (e) {
-      throw MidtransException('Gagal terhubung ke Midtrans Sandbox: $e');
+    } catch (_) {
+      throw const MidtransException(
+        "Couldn't connect to checkout right now. Check your internet and try again.",
+      );
     }
 
     if (response.statusCode == 401) {
       throw const MidtransException(
-        'Server Key Sandbox Midtrans ditolak (401). Periksa kembali key SB-Mid-server-... Anda.',
+        'Sandbox key was rejected. Double-check your SB-Mid-server-... key and try again.',
         isUnauthorized: true,
       );
     }
 
     if (response.statusCode < 200 || response.statusCode >= 300) {
       debugPrint('Midtrans createSnapTransaction HTTP ${response.statusCode}: ${response.body}');
-      throw MidtransException(
-        'Gagal membuat transaksi Midtrans (HTTP ${response.statusCode}).',
+      throw const MidtransException(
+        "Couldn't start checkout right now. Please try again in a moment.",
       );
     }
 
     final decoded = jsonDecode(response.body);
     if (decoded is! Map<String, dynamic>) {
-      throw const MidtransException('Respons Midtrans tidak valid.');
+      throw const MidtransException("Received an unexpected checkout response. Please try again.");
     }
 
     final token = (decoded['token'] as String?)?.trim() ?? '';
     final redirectUrl = (decoded['redirect_url'] as String?)?.trim() ?? '';
     if (token.isEmpty || redirectUrl.isEmpty) {
-      throw const MidtransException('Snap token/redirect URL tidak tersedia.');
+      throw const MidtransException("Checkout link wasn't ready. Please try again.");
     }
 
     return MidtransSnapTransaction(
@@ -219,13 +221,15 @@ class MidtransSandboxService {
             },
           )
           .timeout(const Duration(seconds: 15));
-    } catch (e) {
-      throw MidtransException('Gagal mengecek status pembayaran: $e');
+    } catch (_) {
+      throw const MidtransException(
+        "Couldn't check payment status right now. Check your internet and try again.",
+      );
     }
 
     if (response.statusCode == 401) {
       throw const MidtransException(
-        'Server Key Sandbox Midtrans tidak valid (401).',
+        'Sandbox key is invalid. Please re-enter your key and try again.',
         isUnauthorized: true,
       );
     }
@@ -239,8 +243,8 @@ class MidtransSandboxService {
     }
 
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw MidtransException(
-        'Gagal membaca status transaksi (HTTP ${response.statusCode}).',
+      throw const MidtransException(
+        "Couldn't read payment status right now. Please try again.",
       );
     }
 

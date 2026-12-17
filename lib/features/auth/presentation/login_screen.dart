@@ -170,13 +170,13 @@ class _LoginScreenState extends State<LoginScreen> {
     required String accountKey,
     required GoogleSignInAccount googleUser,
     String? firebaseUid,
+    String initialName = '',
   }) {
     final suggestedName = (googleUser.displayName != null && googleUser.displayName!.trim().isNotEmpty)
         ? googleUser.displayName!.trim()
         : googleUser.email.split('@').first;
 
-    // Controller dikosongkan agar pengguna baru bebas mengetikkan nama tampilan sendiri
-    final nameController = TextEditingController();
+    final nameController = TextEditingController(text: initialName);
     String? errorText;
 
     showModalBottomSheet(
@@ -385,8 +385,8 @@ class _LoginScreenState extends State<LoginScreen> {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      isDismissible: false,
-      enableDrag: false,
+      isDismissible: true,
+      enableDrag: true,
       backgroundColor: Colors.white,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
@@ -394,9 +394,7 @@ class _LoginScreenState extends State<LoginScreen> {
       builder: (modalContext) {
         return StatefulBuilder(
           builder: (context, setModalState) {
-            return PopScope(
-              canPop: false,
-              child: SingleChildScrollView(
+            return SingleChildScrollView(
                 padding: EdgeInsets.only(
                   left: 24,
                   right: 24,
@@ -417,7 +415,60 @@ class _LoginScreenState extends State<LoginScreen> {
                         ),
                       ),
                     ),
-                    const SizedBox(height: 20),
+                    const SizedBox(height: 14),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        TextButton.icon(
+                          key: const Key('onboarding_difficulty_back_btn'),
+                          onPressed: isSaving
+                              ? null
+                              : () {
+                                  Navigator.pop(modalContext);
+                                  if (!mounted) return;
+                                  _showSetProfileNameBottomSheet(
+                                    this.context,
+                                    accountKey: accountKey,
+                                    googleUser: googleUser,
+                                    firebaseUid: firebaseUid,
+                                    initialName: sanitizedName,
+                                  );
+                                },
+                          icon: const Icon(
+                            Icons.arrow_back_rounded,
+                            size: 18,
+                            color: Color(0xFF4B5563),
+                          ),
+                          label: const Text(
+                            'Back',
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF4B5563),
+                            ),
+                          ),
+                          style: TextButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 6, vertical: 4),
+                            minimumSize: Size.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                        ),
+                        IconButton(
+                          key: const Key('onboarding_difficulty_close_btn'),
+                          onPressed: isSaving
+                              ? null
+                              : () => Navigator.pop(modalContext),
+                          tooltip: 'Cancel',
+                          icon: const Icon(
+                            Icons.close_rounded,
+                            size: 20,
+                            color: Color(0xFF6B7280),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
                     Row(
                       children: [
                         Container(
@@ -628,8 +679,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     ),
                   ],
                 ),
-              ),
-            );
+              );
           },
         );
       },

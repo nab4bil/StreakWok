@@ -97,7 +97,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(upgraded, isFalse);
-      expect(find.text('Upgrade dibatalkan'), findsOneWidget);
+      expect(find.text('Upgrade canceled'), findsOneWidget);
     });
 
     testWidgets('2. Pro tier shows Pro Active label under name, and 10 members capacity', (WidgetTester tester) async {
@@ -116,7 +116,7 @@ void main() {
 
       // Verify PRO elements inside hero card
       expect(find.text('Pro Active'), findsOneWidget); // Directly under profile name
-      expect(find.text('5 / 5 Restores'), findsOneWidget);
+      expect(find.text('5 / 5 Monthly Saves'), findsOneWidget);
       expect(find.text('10 Members Capacity'), findsOneWidget);
       expect(find.text('StreakWok Pro'), findsWidgets); // Account Tier row
 
@@ -542,7 +542,7 @@ void main() {
       await tester.enterText(find.byKey(const Key('midtrans_server_key_field')), 'bad-key');
       await tester.tap(find.byKey(const Key('save_midtrans_key_btn')));
       await tester.pumpAndSettle();
-      expect(find.text('Format key harus diawali SB-Mid-server-...'), findsOneWidget);
+      expect(find.text('Key must start with SB-Mid-server-...'), findsOneWidget);
       expect(resolvedKey, isNull);
 
       // Valid sandbox key saves and closes dialog

@@ -178,7 +178,7 @@ class CloudGroupSnapshot {
 
     return CloudGroupSnapshot(
       inviteCode: (map['inviteCode'] as String?) ?? code,
-      groupName: (map['groupName'] as String?) ?? 'gerup ketat',
+      groupName: (map['groupName'] as String?) ?? '',
       leaderUid: leaderUid,
       workoutDifficulty:
           (map['workoutDifficulty'] as String?) ?? 'Intermediate',
@@ -279,7 +279,7 @@ class FirebaseSyncService {
       final googleAuth = await googleUser.authentication;
       if (googleAuth.idToken == null && googleAuth.accessToken == null) {
         return const CloudSignInResult(
-          errorMessage: 'Token autentikasi Google tidak tersedia.',
+          errorMessage: "Couldn't sign in with Google. Please try again.",
         );
       }
       final credential = GoogleAuthProvider.credential(
@@ -290,8 +290,10 @@ class FirebaseSyncService {
       return CloudSignInResult(user: userCred.user);
     } on FirebaseAuthException catch (e) {
       return CloudSignInResult(errorMessage: _friendlyAuthError(e));
-    } catch (e) {
-      return CloudSignInResult(errorMessage: 'Firebase Auth error: $e');
+    } catch (_) {
+      return const CloudSignInResult(
+        errorMessage: "Couldn't complete sign-in right now. Check your connection and try again.",
+      );
     }
   }
 
@@ -343,8 +345,10 @@ class FirebaseSyncService {
       );
     } on FirebaseException catch (e) {
       return CloudUserProfileResult(errorMessage: _friendlyFirestoreError(e));
-    } catch (e) {
-      return CloudUserProfileResult(errorMessage: 'Cloud load error: $e');
+    } catch (_) {
+      return const CloudUserProfileResult(
+        errorMessage: "Couldn't load your profile right now. Check your internet and try again.",
+      );
     }
   }
 
@@ -462,17 +466,17 @@ class FirebaseSyncService {
 
       return const CloudGroupActionResult(
         success: false,
-        errorMessage: 'Gagal membuat kode grup unik, silakan coba lagi.',
+        errorMessage: "Couldn't generate a group code right now. Please try again.",
       );
     } on FirebaseException catch (e) {
       return CloudGroupActionResult(
         success: false,
         errorMessage: _friendlyFirestoreError(e),
       );
-    } catch (e) {
-      return CloudGroupActionResult(
+    } catch (_) {
+      return const CloudGroupActionResult(
         success: false,
-        errorMessage: 'Gagal membuat grup: $e',
+        errorMessage: "Couldn't create your group right now. Check your connection and try again.",
       );
     }
   }
@@ -502,7 +506,7 @@ class FirebaseSyncService {
         if (!snap.exists || rawData == null) {
           return CloudGroupActionResult(
             success: false,
-            errorMessage: 'Grup dengan kode $code tidak ditemukan.',
+            errorMessage: "We couldn't find a group with code $code. Double-check with your group leader!",
           );
         }
 
@@ -516,7 +520,7 @@ class FirebaseSyncService {
           return CloudGroupActionResult(
             success: false,
             errorMessage:
-                'Grup sudah penuh (${rawMembers.length}/${group.maxMembers} members).',
+                'This group is already full (${rawMembers.length}/${group.maxMembers} members).',
           );
         }
 
@@ -618,10 +622,10 @@ class FirebaseSyncService {
         success: false,
         errorMessage: _friendlyFirestoreError(e),
       );
-    } catch (e) {
-      return CloudGroupActionResult(
+    } catch (_) {
+      return const CloudGroupActionResult(
         success: false,
-        errorMessage: 'Gagal bergabung ke grup: $e',
+        errorMessage: "Couldn't join the group right now. Check your connection and try again.",
       );
     }
   }
@@ -1291,9 +1295,9 @@ class FirebaseSyncService {
   }
 
   static const String sddOfflineLoginMessage =
-      'Sistem gagal terhubung, periksa jaringan Anda';
+      "Can't connect right now. Check your internet and try again.";
 
-  /// Maps connectivity/login errors to the standard SDD UC-01 message when offline.
+  /// Maps connectivity/login errors to friendly casual English messages with next steps.
   static String friendlyLoginError(Object error) {
     if (error is SocketException) {
       return sddOfflineLoginMessage;
@@ -1303,9 +1307,9 @@ class FirebaseSyncService {
         return sddOfflineLoginMessage;
       }
       if (error.code == 'operation-not-allowed') {
-        return 'Login Google belum diaktifkan di Firebase Console > Authentication.';
+        return 'Google Sign-In is temporarily unavailable. Please try again later.';
       }
-      return 'Firebase Auth error (${error.code}): ${error.message ?? 'unknown'}';
+      return "Couldn't sign you in right now. Please try again in a moment.";
     }
     if (error is FirebaseException &&
         (error.code == 'unavailable' ||
@@ -1329,7 +1333,7 @@ class FirebaseSyncService {
         raw.contains('network-request-failed')) {
       return sddOfflineLoginMessage;
     }
-    return 'Google Sign-In: $error';
+    return "Couldn't sign in with Google. Please try again.";
   }
 
   String _friendlyAuthError(FirebaseAuthException e) => friendlyLoginError(e);
@@ -1337,11 +1341,11 @@ class FirebaseSyncService {
   String _friendlyFirestoreError(FirebaseException e) {
     switch (e.code) {
       case 'permission-denied':
-        return 'Akses Firestore ditolak. Periksa Firestore Rules di Firebase Console.';
+        return "You don't have access to do that right now. Try signing out and back in.";
       case 'unavailable':
-        return 'Layanan Cloud Firestore sedang tidak terjangkau (offline).';
+        return "You appear to be offline. Check your internet connection and try again.";
       default:
-        return 'Firestore error (${e.code}): ${e.message ?? 'unknown'}';
+        return "Something went wrong syncing your data. Please try again in a moment.";
     }
   }
 }

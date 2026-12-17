@@ -190,12 +190,11 @@ Future<void> showUpgradeProBottomSheet({
                     Navigator.of(sheetContext).pop();
 
                     if (!paymentSucceeded) {
-                      // Exception Flow (SDD UC-03): Transaksi terputus -> "Upgrade dibatalkan"
                       ScaffoldMessenger.of(context)
                         ..clearSnackBars()
                         ..showSnackBar(
                           const SnackBar(
-                            content: Text('Upgrade dibatalkan'),
+                            content: Text('Upgrade canceled'),
                             duration: Duration(seconds: 3),
                             backgroundColor: Colors.redAccent,
                             behavior: SnackBarBehavior.floating,
