@@ -181,7 +181,7 @@ class HelpFaqScreen extends StatelessWidget {
             _TipBullet(
               title: 'What if the camera has trouble counting my reps?',
               body:
-                  'Check the status badge at the top of the screen first. If your room is too tight or dim, tap "Manual / Skip" on the workout screen to log reps manually or skip the exercise.',
+                  'Check the status badge at the top of the screen first. Step back so your whole body fits in frame, face sideways or at a 45° angle, and make sure the room has bright, even lighting.',
             ),
             Divider(height: 20, color: Color(0xFFF1F5F3)),
             _TipBullet(

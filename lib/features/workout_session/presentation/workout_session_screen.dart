@@ -172,7 +172,6 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
   PoseTrackingStatus _trackingStatus = PoseTrackingStatus.noPerson;
   int _untrackedPoseSeconds = 0;
   bool _isCameraPermanentlyDenied = false;
-  bool _isManualFallbackEnabled = false;
   bool _repJustCountedFlash = false;
   Timer? _repFlashTimer;
   bool _isHoldingPlankForm = false;
@@ -188,7 +187,6 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
 
   bool get _shouldShowManualActionButton =>
       _cameraState == _CameraPipelineState.fallbackSimulation ||
-      _isManualFallbackEnabled ||
       (kDebugMode &&
           _showDebugManualControls &&
           _cameraState == _CameraPipelineState.active);
@@ -666,7 +664,6 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
     _poseStage = ExerciseStage.waitingForPose;
     _trackingStatus = PoseTrackingStatus.noPerson;
     _untrackedPoseSeconds = 0;
-    _isManualFallbackEnabled = false;
     _repJustCountedFlash = false;
     _repFlashTimer?.cancel();
     _isHoldingPlankForm = false;
@@ -1486,140 +1483,6 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
     }
   }
 
-  Future<void> _showFallbackOptionsDialog() async {
-    if (_isCancelDialogOpen || _phase != WorkoutSessionPhase.active) return;
-    setState(() => _isCancelDialogOpen = true);
-
-    final choice = await showDialog<String>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        key: const Key('workout_fallback_dialog'),
-        backgroundColor: Colors.white,
-        surfaceTintColor: Colors.transparent,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-          side: const BorderSide(color: AppColors.border, width: 1.5),
-        ),
-        title: const Row(
-          children: [
-            Icon(Icons.support_rounded, color: AppColors.primary, size: 24),
-            SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                'Trouble with tracking?',
-                style: TextStyle(
-                  fontWeight: FontWeight.w800,
-                  color: AppColors.textMain,
-                  fontSize: 18,
-                ),
-              ),
-            ),
-          ],
-        ),
-        content: Text(
-          'If lighting or room space makes it hard to track $_currentExerciseName, you can count reps manually or skip to the next exercise.',
-          style: const TextStyle(
-            fontSize: 14,
-            color: AppColors.textMuted,
-            height: 1.45,
-          ),
-        ),
-        actions: [
-          Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              SizedBox(
-                width: double.infinity,
-                height: 46,
-                child: ElevatedButton.icon(
-                  key: const Key('confirm_manual_mode_btn'),
-                  onPressed: () => Navigator.of(dialogContext).pop('manual'),
-                  icon: const Icon(Icons.touch_app_rounded, size: 18),
-                  label: Text(
-                    _isManualFallbackEnabled
-                        ? 'Keep Manual Controls On'
-                        : 'Log Reps Manually',
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w800,
-                      fontSize: 14,
-                    ),
-                  ),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.primary,
-                    foregroundColor: Colors.white,
-                    elevation: 0,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 10),
-              SizedBox(
-                width: double.infinity,
-                height: 46,
-                child: OutlinedButton.icon(
-                  key: const Key('confirm_skip_exercise_btn'),
-                  onPressed: () => Navigator.of(dialogContext).pop('skip'),
-                  icon: const Icon(Icons.skip_next_rounded, size: 18),
-                  label: const Text(
-                    'Skip Exercise',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w800,
-                      fontSize: 14,
-                    ),
-                  ),
-                  style: OutlinedButton.styleFrom(
-                    backgroundColor: const Color(0xFFFFF7ED),
-                    foregroundColor: const Color(0xFFC2410C),
-                    side: const BorderSide(color: Color(0xFFFED7AA), width: 1.5),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 6),
-              TextButton(
-                onPressed: () => Navigator.of(dialogContext).pop(null),
-                child: const Text(
-                  'Keep Using Camera',
-                  style: TextStyle(
-                    color: AppColors.textMuted,
-                    fontWeight: FontWeight.w700,
-                    fontSize: 14,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-
-    if (!mounted || _isDisposed) return;
-    setState(() => _isCancelDialogOpen = false);
-
-    if (choice == 'manual') {
-      setState(() => _isManualFallbackEnabled = true);
-    } else if (choice == 'skip') {
-      final skippedName = _currentExerciseName;
-      _onCompleteCurrentExercise();
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-          ..clearSnackBars()
-          ..showSnackBar(
-            SnackBar(
-              content: Text('Skipped $skippedName'),
-              backgroundColor: const Color(0xFF1A1D1E),
-              behavior: SnackBarBehavior.floating,
-              duration: const Duration(seconds: 2),
-            ),
-          );
-      }
-    }
-  }
-
   Widget _buildSessionHeaderBar({bool compact = false}) {
     final progressLabel = _totalSets > 1
         ? 'Set $_currentSet/$_totalSets • Exercise ${_currentExerciseIndex + 1} of ${_exercises.length}'
@@ -2223,45 +2086,13 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
     );
   }
 
-  Widget _buildFallbackTriggerButton({EdgeInsetsGeometry? padding}) {
-    return Padding(
-      padding: padding ?? const EdgeInsets.fromLTRB(18, 0, 18, 12),
-      child: SizedBox(
-        width: double.infinity,
-        height: 44,
-        child: OutlinedButton.icon(
-          key: const Key('workout_fallback_btn'),
-          onPressed: _showFallbackOptionsDialog,
-          icon: const Icon(Icons.tune_rounded, size: 18),
-          label: const Text(
-            'Camera trouble? Log manually or skip',
-            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
-          ),
-          style: OutlinedButton.styleFrom(
-            foregroundColor: AppColors.textMain,
-            backgroundColor: Colors.white,
-            side: const BorderSide(color: AppColors.border, width: 1.5),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(14),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
   Widget _buildManualActionButton({EdgeInsetsGeometry? padding}) {
-    final String labelText;
-    if (_cameraState == _CameraPipelineState.fallbackSimulation) {
-      labelText = _isTimedExercise ? 'Complete Plank' : '+1 Rep (Tap / Detected)';
-    } else if (_isManualFallbackEnabled) {
-      labelText = _isTimedExercise ? 'Complete Plank (Manual)' : '+1 Rep (Manual)';
-    } else {
-      labelText = _isTimedExercise ? 'Complete Plank (Debug)' : 'Manual +1 Rep (Debug)';
-    }
+    final String labelText = _cameraState == _CameraPipelineState.fallbackSimulation
+        ? (_isTimedExercise ? 'Complete Plank' : '+1 Rep (Tap / Detected)')
+        : (_isTimedExercise ? 'Complete Plank (Debug)' : 'Manual +1 Rep (Debug)');
 
     return Padding(
-      padding: padding ?? const EdgeInsets.fromLTRB(18, 0, 18, 12),
+      padding: padding ?? const EdgeInsets.fromLTRB(18, 0, 18, 16),
       child: SizedBox(
         width: double.infinity,
         height: 50,
@@ -2357,16 +2188,6 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
                                           padding: EdgeInsets.zero,
                                         ),
                                       ],
-                                      if (_cameraState ==
-                                              _CameraPipelineState.active ||
-                                          _cameraState ==
-                                              _CameraPipelineState
-                                                  .fallbackSimulation) ...[
-                                        const SizedBox(height: 8),
-                                        _buildFallbackTriggerButton(
-                                          padding: EdgeInsets.zero,
-                                        ),
-                                      ],
                                     ],
                                   ),
                                 ),
@@ -2386,16 +2207,13 @@ class _WorkoutSessionScreenState extends State<WorkoutSessionScreen>
                 _buildSessionHeaderBar(),
                 Expanded(
                   child: Padding(
-                    padding: const EdgeInsets.fromLTRB(18, 12, 18, 12),
+                    padding: const EdgeInsets.fromLTRB(18, 14, 18, 14),
                     child: _buildCameraViewport(showOverlayControls: true),
                   ),
                 ),
                 if (_shouldShowManualActionButton)
-                  _buildManualActionButton(),
-                if (_cameraState == _CameraPipelineState.active ||
-                    _cameraState == _CameraPipelineState.fallbackSimulation)
-                  _buildFallbackTriggerButton()
-                else if (!_shouldShowManualActionButton)
+                  _buildManualActionButton()
+                else
                   const SizedBox(height: 14),
               ],
             );

@@ -120,7 +120,7 @@ void main() {
       expect(settingsOpened, isTrue);
     });
 
-    testWidgets('Fallback dialog lets user skip an exercise with confirmation, and ? button opens Help & FAQ', (tester) async {
+    testWidgets('Workout screen has no manual/skip bypass buttons when ? button opens Help & FAQ', (tester) async {
       const plan = WorkoutDayPlan(
         dayNumber: 1,
         isRestDay: false,
@@ -140,32 +140,17 @@ void main() {
       await tester.pump(const Duration(seconds: 4));
       await tester.pump(const Duration(milliseconds: 500));
 
+      // No manual/skip fallback trigger or Skip Exercise button
+      expect(find.byKey(const Key('workout_fallback_btn')), findsNothing);
+      expect(find.text('Skip Exercise'), findsNothing);
+      expect(find.text('+1 Rep (Manual)'), findsNothing);
+
       // Tap Help icon (?) -> navigates to Help & FAQ
       await tester.tap(find.byKey(const Key('workout_help_btn')));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
       expect(find.text('Help & FAQ'), findsOneWidget);
       expect(find.text('Camera & Framing Guide'), findsOneWidget);
-
-      // Navigate back to active workout
-      await tester.pageBack();
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 400));
-
-      // Open fallback dialog and skip exercise 1 -> enters Rest Interval before Plank
-      await tester.tap(find.byKey(const Key('workout_fallback_btn')));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
-      expect(find.byKey(const Key('workout_fallback_dialog')), findsOneWidget);
-      expect(find.byKey(const Key('confirm_manual_mode_btn')), findsOneWidget);
-      expect(find.byKey(const Key('confirm_skip_exercise_btn')), findsOneWidget);
-
-      await tester.tap(find.byKey(const Key('confirm_skip_exercise_btn')));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 400));
-
-      expect(find.text('REST INTERVAL'), findsOneWidget);
-      expect(find.text('Plank'), findsOneWidget);
     });
   });
 
