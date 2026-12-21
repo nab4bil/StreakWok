@@ -1,8 +1,12 @@
+import 'dart:async';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import '../../../core/navigation/slide_page_route.dart';
+import '../../../core/utils/group_validation.dart';
+import '../../../core/widgets/user_avatar.dart';
 import '../domain/workout_plan_model.dart';
 import '../../group/presentation/group_screen.dart' show GroupMemberItem;
+import '../../help/presentation/help_faq_screen.dart';
 import '../../workout_session/presentation/workout_session_screen.dart';
 
 class DashboardScreen extends StatefulWidget {
@@ -17,6 +21,9 @@ class DashboardScreen extends StatefulWidget {
   final String workoutDifficulty;
   final List<GroupMemberItem>? groupMembers;
   final bool? isGroupStreakLit;
+  final bool? isPastDeadline;
+  final bool? isRestoreDeadlineExpired;
+  final bool? isStreakRestoredToday;
   final VoidCallback onToggleWorkout;
   final VoidCallback? onViewGroup;
   final VoidCallback? onJoinGroupTap;
@@ -33,13 +40,16 @@ class DashboardScreen extends StatefulWidget {
     required this.isUserCompleted,
     this.isCurrentDayCompleted,
     this.hasGroup = false,
-    this.groupName = 'gerup ketat',
+    this.groupName = '',
     this.isLeader = false,
     this.currentActiveDay = 1,
     this.streakDays = 0,
     this.workoutDifficulty = 'Intermediate',
     this.groupMembers,
     this.isGroupStreakLit,
+    this.isPastDeadline,
+    this.isRestoreDeadlineExpired,
+    this.isStreakRestoredToday,
     required this.onToggleWorkout,
     this.onViewGroup,
     this.onJoinGroupTap,
@@ -56,6 +66,7 @@ class DashboardScreen extends StatefulWidget {
 
 class _DashboardScreenState extends State<DashboardScreen> {
   late final ScrollController _scrollController;
+  Timer? _countdownRefreshTimer;
 
   int? _pausedDayNumber;
   int? _pausedExerciseIndex;
@@ -95,6 +106,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
     _scrollController = ScrollController(
       initialScrollOffset: _initialOffset,
     );
+    _countdownRefreshTimer = Timer.periodic(
+      const Duration(seconds: 30),
+      (_) {
+        if (mounted && widget.hasGroup) {
+          setState(() {});
+        }
+      },
+    );
   }
 
   @override
@@ -107,6 +126,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   @override
   void dispose() {
+    _countdownRefreshTimer?.cancel();
     _scrollController.dispose();
     super.dispose();
   }
@@ -132,14 +152,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   void _handleStartWorkout() {
-    debugPrint('*** HANDLE_START_WORKOUT_CALLED: day=${widget.currentActiveDay}, completed=${widget.isUserCompleted} ***');
     final activeIndex = widget.currentActiveDay - 1;
     final plan = (activeIndex >= 0 && activeIndex < WorkoutPlanRepository.plan30Days.length)
         ? WorkoutPlanRepository.plan30Days[activeIndex]
         : null;
 
-    if (_isActiveDayDone && widget.onAdvanceDay != null) {
-      _showWorkoutOptionsDialog();
+    if (_isActiveDayDone && (widget.onAdvanceDay != null || widget.hasGroup)) {
+      _showWorkoutOptionsDialog(plan);
     } else if (plan != null && plan.isRestDay) {
       _showRestDayDialog(plan);
     } else if (plan != null) {
@@ -394,7 +413,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
-  void _showWorkoutOptionsDialog() {
+  void _showWorkoutOptionsDialog([WorkoutDayPlan? plan]) {
+    final bool isGroupSynced = widget.hasGroup && widget.onAdvanceDay == null;
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
@@ -407,13 +427,17 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ],
         ),
         content: Text(
-          widget.currentActiveDay < 30
-              ? 'Day ${widget.currentActiveDay} workout completed! Ready to advance to Day ${widget.currentActiveDay + 1} or mark as undone?'
-              : 'Congratulations! You have completed the entire 30-day StreakWok program!',
+          isGroupSynced
+              ? (widget.currentActiveDay < 30
+                  ? 'Day ${widget.currentActiveDay} group workout completed today! Day ${widget.currentActiveDay + 1} unlocks automatically tomorrow for all members.'
+                  : 'Congratulations! Your group has completed the entire 30-day StreakWok program!')
+              : (widget.currentActiveDay < 30
+                  ? 'Day ${widget.currentActiveDay} workout completed! Ready to advance to Day ${widget.currentActiveDay + 1} or mark as undone?'
+                  : 'Congratulations! You have completed the entire 30-day StreakWok program!'),
           style: const TextStyle(fontSize: 14, color: Color(0xFF4B5563)),
         ),
         actions: [
-          if (widget.onRecordWorkoutSession == null)
+          if (!isGroupSynced && widget.onRecordWorkoutSession == null)
             TextButton(
               onPressed: () {
                 Navigator.pop(context);
@@ -426,7 +450,20 @@ class _DashboardScreenState extends State<DashboardScreen> {
               onPressed: () => Navigator.pop(context),
               child: const Text('Close', style: TextStyle(color: Color(0xFF6B7280))),
             ),
-          if (widget.currentActiveDay < 30)
+          if (isGroupSynced && plan != null && !plan.isRestDay)
+            ElevatedButton(
+              onPressed: () {
+                Navigator.pop(context);
+                _startInteractiveWorkoutSession(plan);
+              },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF00D09E),
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+              child: const Text('Practice Again'),
+            )
+          else if (!isGroupSynced && widget.currentActiveDay < 30)
             ElevatedButton(
               onPressed: () {
                 Navigator.pop(context);
@@ -648,56 +685,256 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
-  // CARD 1B: IN-GROUP CARD (Identik dengan group-info-card)
+  void _openStreakHelp() {
+    Navigator.of(context).push(
+      SlidePageRoute(
+        builder: (_) => const HelpFaqScreen(initialSection: HelpFaqSection.streak),
+      ),
+    );
+  }
+
+  void _showAllMembersSheet(List<GroupMemberItem> members) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetContext) {
+        final doneCount = members.where((m) => m.isDone).length;
+        return SafeArea(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.of(sheetContext).size.height * 0.72,
+            ),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 40,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFE5E7EB),
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              widget.groupName.isNotEmpty
+                                  ? widget.groupName
+                                  : 'Group Members',
+                              style: const TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFF1A1D1E),
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              '$doneCount of ${members.length} finished today',
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                                color: Color(0xFF6B7280),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (widget.onViewGroup != null)
+                        TextButton(
+                          onPressed: () {
+                            Navigator.pop(sheetContext);
+                            widget.onViewGroup?.call();
+                          },
+                          child: const Text(
+                            'View Group',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF00D09E),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Flexible(
+                    child: ListView.separated(
+                      shrinkWrap: true,
+                      itemCount: members.length,
+                      separatorBuilder: (_, __) =>
+                          const Divider(height: 12, color: Color(0xFFF1F5F3)),
+                      itemBuilder: (_, index) {
+                        final m = members[index];
+                        return Row(
+                          children: [
+                            UserAvatar(
+                              size: 36,
+                              borderRadius: 12,
+                              fontSize: 12,
+                              photoSource: m.profilePhoto,
+                              fallbackText: m.initials,
+                              backgroundColor: m.isDone
+                                  ? const Color(0xFF00D09E)
+                                  : const Color(0xFFF3F4F6),
+                              foregroundColor: m.isDone
+                                  ? Colors.white
+                                  : const Color(0xFF6B7280),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    m.name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w700,
+                                      color: Color(0xFF1A1D1E),
+                                    ),
+                                  ),
+                                  Text(
+                                    m.isLeader ? 'Leader' : 'Member',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: m.isLeader
+                                          ? const Color(0xFF00A87A)
+                                          : const Color(0xFF8C949D),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            _buildStatusPill(isDone: m.isDone),
+                          ],
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildStatusPill({required bool isDone}) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: isDone ? const Color(0xFFE8F9F3) : const Color(0xFFF3F4F6),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(
+          color: isDone ? const Color(0xFFBCEBDC) : const Color(0xFFE5E7EB),
+        ),
+      ),
+      child: Text(
+        isDone ? 'Done' : 'Not yet',
+        style: TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w700,
+          color: isDone ? const Color(0xFF007A58) : const Color(0xFF6B7280),
+        ),
+      ),
+    );
+  }
+
+  // CARD 1B: IN-GROUP CARD
   Widget _buildInGroupCard(int streakDays) {
     final isDone = widget.isUserCompleted;
     final cloudMembers = widget.groupMembers;
-    final isFlameLit = widget.isGroupStreakLit ?? isDone;
+    final List<GroupMemberItem> effectiveMembers =
+        (cloudMembers != null && cloudMembers.isNotEmpty)
+            ? cloudMembers
+            : [
+                GroupMemberItem(
+                  id: 'me',
+                  initials: widget.userName.isNotEmpty
+                      ? widget.userName[0].toUpperCase()
+                      : 'U',
+                  name: widget.userName,
+                  role: widget.isLeader ? 'Leader' : 'Member',
+                  isLeader: widget.isLeader,
+                  isDone: isDone,
+                  isCurrentUser: true,
+                ),
+              ];
+    final bool allMembersDone = effectiveMembers.every((m) => m.isDone);
+    final bool isRestoredToday = widget.isStreakRestoredToday ?? false;
+    final bool isFlameLit =
+        widget.isGroupStreakLit ?? (allMembersDone || isRestoredToday);
+    final bool isPastDeadline =
+        widget.isPastDeadline ?? (DateTime.now().hour >= 13);
+    final bool isRestoreExpired = widget.isRestoreDeadlineExpired ?? false;
 
-    final List<Widget> memberRows;
-    if (cloudMembers != null && cloudMembers.isNotEmpty) {
-      final shown = cloudMembers.take(3).toList();
-      final overflowCount = cloudMembers.length - shown.length;
-      memberRows = [
-        for (int i = 0; i < shown.length; i++) ...[
-          if (i > 0) const SizedBox(height: 7),
-          _buildMemberText(
-            shown[i].isLeader
-                ? '${shown[i].name.toLowerCase()} (Leader)'
-                : shown[i].name.toLowerCase(),
-            isDone: shown[i].isDone,
-          ),
-        ],
-        if (overflowCount > 0) ...[
-          const SizedBox(height: 5),
-          Text(
-            '+$overflowCount more',
-            style: const TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-              color: Color(0xFF8C949D),
+    final statusInfo = GroupStreakStatusInfo.resolve(
+      allMembersDone: isFlameLit ? true : allMembersDone,
+      isRestoredToday: isRestoredToday,
+      isPastDeadline: isPastDeadline,
+      isRestoreDeadlineExpired: isRestoreExpired,
+    );
+
+    final shown = effectiveMembers.take(3).toList();
+    final overflowCount = effectiveMembers.length - shown.length;
+    final List<Widget> memberRows = [
+      for (int i = 0; i < shown.length; i++) ...[
+        if (i > 0) const SizedBox(height: 7),
+        _buildMemberText(
+          shown[i].isLeader
+              ? '${shown[i].name.toLowerCase()} (Leader)'
+              : shown[i].name.toLowerCase(),
+          isDone: shown[i].isDone,
+        ),
+      ],
+      if (overflowCount > 0) ...[
+        const SizedBox(height: 6),
+        Row(
+          children: [
+            Flexible(
+              child: Text(
+                '+$overflowCount more • Tap to see all',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF00A87A),
+                ),
+              ),
             ),
-          ),
-        ],
-      ];
-    } else {
-      memberRows = [
-        _buildMemberText(
-          widget.isLeader
-              ? '${widget.userName.toLowerCase()} (Leader)'
-              : widget.userName.toLowerCase(),
-          isDone: isDone,
+            const SizedBox(width: 2),
+            const Icon(
+              Icons.open_in_new_rounded,
+              size: 13,
+              color: Color(0xFF00A87A),
+            ),
+          ],
         ),
-        const SizedBox(height: 7),
-        _buildMemberText(
-          widget.isLeader ? 'waiting for members...' : 'syncing members...',
-          isDone: false,
-        ),
-      ];
-    }
+      ],
+    ];
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 15),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(20),
@@ -711,6 +948,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         ],
       ),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           // Header Bar
           Row(
@@ -718,31 +956,47 @@ class _DashboardScreenState extends State<DashboardScreen> {
             children: [
               Expanded(
                 child: Text(
-                  widget.groupName,
+                  widget.groupName.isNotEmpty
+                      ? widget.groupName
+                      : 'Workout Group',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
-                    fontSize: 14,
+                    fontSize: 15,
                     fontWeight: FontWeight.w800,
                     color: Color(0xFF1A1D1E),
                     letterSpacing: -0.2,
                   ),
                 ),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 6),
+              InkWell(
+                key: const Key('dashboard_streak_help_btn'),
+                onTap: _openStreakHelp,
+                borderRadius: BorderRadius.circular(14),
+                child: const Padding(
+                  padding: EdgeInsets.all(4),
+                  child: Icon(
+                    Icons.help_outline_rounded,
+                    size: 18,
+                    color: Color(0xFF6B7280),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
               GestureDetector(
                 onTap: widget.onViewGroup,
-                child: Row(
-                  children: const [
+                child: const Row(
+                  children: [
                     Text(
                       'View Group',
                       style: TextStyle(
-                        fontSize: 12,
+                        fontSize: 12.5,
                         fontWeight: FontWeight.w700,
                         color: Color(0xFF00D09E),
                       ),
                     ),
-                    SizedBox(width: 4),
+                    SizedBox(width: 2),
                     Icon(Icons.chevron_right, size: 16, color: Color(0xFF00D09E)),
                   ],
                 ),
@@ -750,16 +1004,69 @@ class _DashboardScreenState extends State<DashboardScreen> {
             ],
           ),
 
-          const SizedBox(height: 14),
+          const SizedBox(height: 10),
 
-          // Body: Members at Left & TikTok Flame at Right
+          // Explicit Streak Status Badge + 1:00 PM Deadline Countdown
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+            decoration: BoxDecoration(
+              color: statusInfo.bgColor,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: statusInfo.borderColor),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(statusInfo.icon, size: 14, color: statusInfo.textColor),
+                    const SizedBox(width: 5),
+                    Expanded(
+                      child: Text(
+                        'Streak: ${statusInfo.label}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w800,
+                          color: statusInfo.textColor,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  statusInfo.countdownText,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: statusInfo.textColor.withValues(alpha: 0.9),
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 12),
+
+          // Body: Tappable Members List at Left & TikTok Flame at Right
           Row(
             children: [
-              // Left: Member List
+              // Left: Member List (tappable to view full member list & daily status)
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: memberRows,
+                child: InkWell(
+                  key: const Key('dashboard_members_tap_area'),
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: () => _showAllMembersSheet(effectiveMembers),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 2),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: memberRows,
+                    ),
+                  ),
                 ),
               ),
 
@@ -768,18 +1075,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 width: 1.5,
                 height: 64,
                 color: const Color(0xFFF0F4F2),
-                margin: const EdgeInsets.symmetric(horizontal: 16),
+                margin: const EdgeInsets.symmetric(horizontal: 14),
               ),
 
-              // Right: TikTok Streak Badge (Identik dengan SVG di HTML)
+              // Right: TikTok Streak Badge
               SizedBox(
-                width: 72,
+                width: 68,
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     SizedBox(
-                      width: 46,
-                      height: 46,
+                      width: 44,
+                      height: 44,
                       child: CustomPaint(
                         painter: _TikTokFlamePainter(isLit: isFlameLit),
                       ),
@@ -790,7 +1097,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       style: TextStyle(
                         fontSize: 24,
                         fontWeight: FontWeight.w900,
-                        color: isFlameLit ? const Color(0xFFFF5722) : const Color(0xFF9CA3AF),
+                        color: isFlameLit
+                            ? const Color(0xFFFF5722)
+                            : const Color(0xFF9CA3AF),
                         letterSpacing: -0.5,
                         height: 1.0,
                       ),
@@ -806,14 +1115,26 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Widget _buildMemberText(String name, {required bool isDone}) {
-    return Text(
-      name,
-      style: TextStyle(
-        fontSize: 14,
-        fontWeight: FontWeight.w600,
-        color: isDone ? const Color(0xFFFF5722) : const Color(0xFF9CA3AF),
-        height: 1.2,
-      ),
+    return Row(
+      children: [
+        Expanded(
+          child: Text(
+            name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 13.5,
+              fontWeight: FontWeight.w700,
+              color: isDone
+                  ? const Color(0xFF1A1D1E)
+                  : const Color(0xFF6B7280),
+              height: 1.2,
+            ),
+          ),
+        ),
+        const SizedBox(width: 6),
+        _buildStatusPill(isDone: isDone),
+      ],
     );
   }
 

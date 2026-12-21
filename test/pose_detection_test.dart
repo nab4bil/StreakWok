@@ -535,7 +535,10 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
 
-      expect(find.text('Izinkan akses kamera untuk memulai latihan.'), findsOneWidget);
+      expect(
+        find.text('Allow camera access so StreakWok can count your reps in real time.'),
+        findsOneWidget,
+      );
       expect(find.byKey(const Key('retry_camera_permission_btn')), findsOneWidget);
     });
 
@@ -567,7 +570,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
 
-      expect(find.text('Kamera Tidak Tersedia'), findsOneWidget);
+      expect(find.text('Camera Unavailable'), findsOneWidget);
       expect(find.text('+1 Rep (Tap / Detected)'), findsNothing);
       expect(find.text('Manual +1 Rep'), findsNothing);
     });
@@ -943,6 +946,40 @@ void main() {
       final frame3 = tracker.selectPrimary([passerMoved]);
       expect(frame3.detectedPersonCount, 1);
       expect(frame3.landmarks.first.x, closeTo(75, 1));
+    });
+
+    test('Sit-up counts when ankles are occluded/low-vis and torso foreshortens, while blocking upright stance without ankles', () {
+      final sitUp = ExercisePoseAnalyzer(exerciseName: 'Sit-up');
+      var t = DateTime(2026, 12, 8, 19, 15, 0);
+
+      final uprightNoAnkle = [
+        _pt(11, 200, 150),
+        _pt(23, 200, 250),
+        _pt(25, 200, 350),
+      ];
+      expect(
+        sitUp.analyze(_result(uprightNoAnkle, t), now: t).feedbackMessage,
+        'Lie down on mat with knees bent',
+      );
+
+      // Lying back at 45 deg angle (~102 deg) with ankle occluded (vis 0.10)
+      final lieBackOccludedFoot = [
+        _pt(11, 105, 268),
+        _pt(23, 200, 300),
+        _pt(25, 245, 225),
+        _pt(27, 290, 295, visibility: 0.10),
+      ];
+      // Curling up with heavy 2D foreshortening (refScale ~0.46x) and missing ankle
+      final foreshortenedCrunch = [
+        _pt(11, 180, 240),
+        _pt(23, 200, 300),
+        _pt(25, 220, 255),
+      ];
+
+      expect(_feedSteady(sitUp, lieBackOccludedFoot, t).stage, ExerciseStage.ready);
+      t = t.add(const Duration(milliseconds: 500));
+      final done = _feedSteady(sitUp, foreshortenedCrunch, t);
+      expect(done.repIncremented, isTrue);
     });
   });
 }

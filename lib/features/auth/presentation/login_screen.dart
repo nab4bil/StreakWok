@@ -74,7 +74,15 @@ class _LoginScreenState extends State<LoginScreen> {
         );
         if (cloudProfile.exists) {
           if (cloudProfile.progress != null) {
-            await UserProgressService.saveProgress(cloudProfile.progress!);
+            var loadedCloud = cloudProfile.progress!;
+            if ((loadedCloud.profilePhoto == null ||
+                    loadedCloud.profilePhoto!.isEmpty) &&
+                googleUser.photoUrl != null &&
+                googleUser.photoUrl!.isNotEmpty) {
+              loadedCloud =
+                  loadedCloud.copyWith(profilePhoto: googleUser.photoUrl);
+            }
+            await UserProgressService.saveProgress(loadedCloud);
           }
           if (cloudProfile.username != null &&
               cloudProfile.username!.isNotEmpty) {
@@ -162,13 +170,13 @@ class _LoginScreenState extends State<LoginScreen> {
     required String accountKey,
     required GoogleSignInAccount googleUser,
     String? firebaseUid,
+    String initialName = '',
   }) {
     final suggestedName = (googleUser.displayName != null && googleUser.displayName!.trim().isNotEmpty)
         ? googleUser.displayName!.trim()
         : googleUser.email.split('@').first;
 
-    // Controller dikosongkan agar pengguna baru bebas mengetikkan nama tampilan sendiri
-    final nameController = TextEditingController();
+    final nameController = TextEditingController(text: initialName);
     String? errorText;
 
     showModalBottomSheet(
@@ -377,8 +385,8 @@ class _LoginScreenState extends State<LoginScreen> {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      isDismissible: false,
-      enableDrag: false,
+      isDismissible: true,
+      enableDrag: true,
       backgroundColor: Colors.white,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
@@ -386,9 +394,7 @@ class _LoginScreenState extends State<LoginScreen> {
       builder: (modalContext) {
         return StatefulBuilder(
           builder: (context, setModalState) {
-            return PopScope(
-              canPop: false,
-              child: SingleChildScrollView(
+            return SingleChildScrollView(
                 padding: EdgeInsets.only(
                   left: 24,
                   right: 24,
@@ -409,7 +415,60 @@ class _LoginScreenState extends State<LoginScreen> {
                         ),
                       ),
                     ),
-                    const SizedBox(height: 20),
+                    const SizedBox(height: 14),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        TextButton.icon(
+                          key: const Key('onboarding_difficulty_back_btn'),
+                          onPressed: isSaving
+                              ? null
+                              : () {
+                                  Navigator.pop(modalContext);
+                                  if (!mounted) return;
+                                  _showSetProfileNameBottomSheet(
+                                    this.context,
+                                    accountKey: accountKey,
+                                    googleUser: googleUser,
+                                    firebaseUid: firebaseUid,
+                                    initialName: sanitizedName,
+                                  );
+                                },
+                          icon: const Icon(
+                            Icons.arrow_back_rounded,
+                            size: 18,
+                            color: Color(0xFF4B5563),
+                          ),
+                          label: const Text(
+                            'Back',
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF4B5563),
+                            ),
+                          ),
+                          style: TextButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 6, vertical: 4),
+                            minimumSize: Size.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                        ),
+                        IconButton(
+                          key: const Key('onboarding_difficulty_close_btn'),
+                          onPressed: isSaving
+                              ? null
+                              : () => Navigator.pop(modalContext),
+                          tooltip: 'Cancel',
+                          icon: const Icon(
+                            Icons.close_rounded,
+                            size: 20,
+                            color: Color(0xFF6B7280),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
                     Row(
                       children: [
                         Container(
@@ -571,6 +630,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                   isUserCompleted: false,
                                   hasGroup: false,
                                   workoutDifficulty: selectedDifficulty,
+                                  profilePhoto: googleUser.photoUrl,
                                 );
                                 await UserProgressService.saveProgress(
                                   initialProgress,
@@ -619,8 +679,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     ),
                   ],
                 ),
-              ),
-            );
+              );
           },
         );
       },
@@ -638,12 +697,12 @@ class _LoginScreenState extends State<LoginScreen> {
                 constraints.maxWidth > constraints.maxHeight &&
                 constraints.maxWidth >= 560;
             final logoSize = isLandscape ? 112.0 : 140.0;
-            final flameSize = isLandscape ? 60.0 : 74.0;
+            final logoRadius = isLandscape ? 28.0 : 36.0;
 
             final brandSection = Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                // Logo Mascot Container (Identik 1:1 dengan login_screen.html 140x140)
+                // Logo Mascot Container
                 Container(
                   width: logoSize,
                   height: logoSize,
@@ -653,7 +712,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       begin: Alignment.topLeft,
                       end: Alignment.bottomRight,
                     ),
-                    borderRadius: BorderRadius.circular(isLandscape ? 28 : 36),
+                    borderRadius: BorderRadius.circular(logoRadius),
                     boxShadow: [
                       BoxShadow(
                         color: const Color(0xFF00D09E).withOpacity(0.3),
@@ -662,13 +721,13 @@ class _LoginScreenState extends State<LoginScreen> {
                       ),
                     ],
                   ),
-                  child: Center(
-                    child: SizedBox(
-                      width: flameSize,
-                      height: flameSize,
-                      child: CustomPaint(
-                        painter: _MascotFlamePainter(),
-                      ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(logoRadius),
+                    child: Image.asset(
+                      'assets/images/streakwok_logo.png',
+                      width: logoSize,
+                      height: logoSize,
+                      fit: BoxFit.cover,
                     ),
                   ),
                 ),
@@ -887,51 +946,6 @@ class _LoginScreenState extends State<LoginScreen> {
       ),
     );
   }
-}
-
-// Custom Painter Mascot Flame (Identik 1:1 dengan login_screen.html)
-class _MascotFlamePainter extends CustomPainter {
-  @override
-  void paint(Canvas canvas, Size size) {
-    final scale = size.width / 24.0;
-    canvas.scale(scale, scale);
-
-    final outerPaint = Paint()..color = const Color(0xFFFF7043);
-    final innerPaint = Paint()..color = const Color(0xFFFFA726);
-    final panPaint = Paint()
-      ..color = Colors.white
-      ..strokeWidth = 2.5
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round;
-
-    // Outer flame: d="M12 2C9.5 5 7 8 7 11.5C7 14.5 9.2 17 12 17C14.8 17 17 14.5 17 11.5C17 8 14.5 5 12 2Z"
-    final outerPath = Path()
-      ..moveTo(12, 2)
-      ..cubicTo(9.5, 5, 7, 8, 7, 11.5)
-      ..cubicTo(7, 14.5, 9.2, 17, 12, 17)
-      ..cubicTo(14.8, 17, 17, 14.5, 17, 11.5)
-      ..cubicTo(17, 8, 14.5, 5, 12, 2)
-      ..close();
-    canvas.drawPath(outerPath, outerPaint);
-
-    // Inner flame: d="M12 7C10.5 9 9.5 10.5 9.5 12.5C9.5 14 10.6 15.5 12 15.5C13.4 15.5 14.5 14 14.5 12.5C14.5 10.5 13.5 9 12 7Z"
-    final innerPath = Path()
-      ..moveTo(12, 7)
-      ..cubicTo(10.5, 9, 9.5, 10.5, 9.5, 12.5)
-      ..cubicTo(9.5, 14, 10.6, 15.5, 12, 15.5)
-      ..cubicTo(13.4, 15.5, 14.5, 14, 14.5, 12.5)
-      ..cubicTo(14.5, 10.5, 13.5, 9, 12, 7)
-      ..close();
-    canvas.drawPath(innerPath, innerPaint);
-
-    // Wok Pan Base: d="M5 21H19M7 19V23M17 19V23"
-    canvas.drawLine(const Offset(5, 21), const Offset(19, 21), panPaint);
-    canvas.drawLine(const Offset(7, 19), const Offset(7, 23), panPaint);
-    canvas.drawLine(const Offset(17, 19), const Offset(17, 23), panPaint);
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
 // Custom Painter Google "G" 4-Color Logo

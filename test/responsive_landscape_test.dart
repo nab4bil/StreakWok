@@ -112,7 +112,7 @@ void main() {
 
     // Active workout phase (split landscape)
     expect(find.text('Push-up'), findsOneWidget);
-    expect(find.text('AI Pose Tracker Active'), findsOneWidget);
+    expect(find.text('Practice mode'), findsOneWidget);
 
     final repBtn = find.text('+1 Rep (Tap / Detected)');
     for (int i = 0; i < 12; i++) {

@@ -310,8 +310,9 @@ void main() {
       expect(find.text('tono hardija'), findsNothing);
     });
 
-    test('UC-01 friendlyLoginError returns SDD offline message on network failures', () {
-      const expected = 'Sistem gagal terhubung, periksa jaringan Anda';
+    test('UC-01 friendlyLoginError returns friendly offline message on network failures', () {
+      const expected =
+          "Can't connect right now. Check your internet and try again.";
 
       expect(
         FirebaseSyncService.friendlyLoginError(const SocketException('No route to host')),
@@ -446,6 +447,209 @@ void main() {
       expect(find.text('ihyal'), findsOneWidget);
       expect(find.text('tono hardija'), findsNothing);
       expect(find.text('mahmud buah'), findsNothing);
+    });
+
+    test('preserveLiveGroupState prevents stale user profile (streak 0) from overwriting live group streak and locks all members to group calendar day', () {
+      final groupStart = DateTime(2026, 12, 7, 10, 0);
+      final today = DateTime(2026, 12, 8, 19, 0); // Day 2 of group
+
+      // Stale users/{uid} document after logout/re-login: streakDays still 0 & day drifted to 3
+      final staleProfile = UserAccountProgress(
+        accountKey: 'leader_acc',
+        hasGroup: true,
+        inviteCode: 'WOK-777',
+        currentActiveDay: 3,
+        streakDays: 0,
+        groupBestStreakDays: 0,
+        isUserCompleted: false,
+        groupCreatedAt: groupStart,
+        lastCompletedDate: '2026-12-08',
+        lastQuotaResetMonth: '2026-12',
+      );
+
+      final merged = staleProfile.preserveLiveGroupState(
+        liveGroupStreakDays: 1,
+        liveGroupBestStreakDays: 1,
+        liveIsUserDoneToday: true,
+        now: today,
+      );
+
+      expect(merged.streakDays, 1);
+      expect(merged.groupBestStreakDays, 1);
+      expect(merged.isUserCompleted, isTrue);
+      // Group calendar day is strictly Day 2 for both leader & members (no drift to Day 3)
+      expect(merged.currentActiveDay, 2);
+    });
+
+    test('UserAccountProgress, UserProgressService, and CloudGroupMember persist and clear profilePhoto cleanly', () async {
+      const samplePhoto = 'data:image/jpeg;base64,/9j/4AAQSkZJRg==';
+      final accountKey = UserProgressService.getAccountKey(email: 'foto@streakwok.id');
+
+      final saved = UserAccountProgress(
+        accountKey: accountKey,
+        profilePhoto: samplePhoto,
+      );
+      await UserProgressService.saveProgress(saved);
+
+      final loaded = await UserProgressService.loadProgress(accountKey);
+      expect(loaded.profilePhoto, samplePhoto);
+
+      final decodedCloud = UserAccountProgress.fromMap(
+        accountKey,
+        loaded.toMap(username: 'foto_user'),
+      );
+      expect(decodedCloud.profilePhoto, samplePhoto);
+
+      final cleared = loaded.copyWith(clearProfilePhoto: true);
+      await UserProgressService.saveProgress(cleared);
+      final reloadedCleared = await UserProgressService.loadProgress(accountKey);
+      expect(reloadedCleared.profilePhoto, isNull);
+
+      final cloudGroup = CloudGroupSnapshot.fromMap('WOK-999', {
+        'inviteCode': 'WOK-999',
+        'groupName': 'Foto Squad',
+        'leaderUid': 'u1',
+        'workoutDifficulty': 'Intermediate',
+        'maxMembers': 4,
+        'streakDays': 0,
+        'members': {
+          'u1': {
+            'name': 'ihyal',
+            'initials': 'IH',
+            'isLeader': true,
+            'profilePhoto': samplePhoto,
+          },
+        },
+      });
+      expect(cloudGroup.members.first.profilePhoto, samplePhoto);
+    });
+
+    test('FirebaseSyncService leader guards authorize leader actions and block non-leader or self-kick', () {
+      const groupData = <String, dynamic>{
+        'leaderUid': 'leader-uid-1',
+      };
+
+      expect(
+        FirebaseSyncService.isGroupLeader(
+          groupData: groupData,
+          actorUid: 'leader-uid-1',
+        ),
+        isTrue,
+      );
+      expect(
+        FirebaseSyncService.isGroupLeader(
+          groupData: groupData,
+          actorUid: 'member-uid-2',
+        ),
+        isFalse,
+      );
+      expect(
+        FirebaseSyncService.isGroupLeader(
+          groupData: groupData,
+          actorUid: null,
+        ),
+        isFalse,
+      );
+
+      expect(
+        FirebaseSyncService.canKickMember(
+          groupData: groupData,
+          actorUid: 'leader-uid-1',
+          targetUid: 'member-uid-2',
+        ),
+        isTrue,
+      );
+      expect(
+        FirebaseSyncService.canKickMember(
+          groupData: groupData,
+          actorUid: 'member-uid-2',
+          targetUid: 'member-uid-3',
+        ),
+        isFalse,
+      );
+      expect(
+        FirebaseSyncService.canKickMember(
+          groupData: groupData,
+          actorUid: 'leader-uid-1',
+          targetUid: 'leader-uid-1',
+        ),
+        isFalse,
+      );
+    });
+
+    test('Shared group restoresLeft and Opsi A Pro tier handle 2 Pro users, Pro leader transfer, and >4 Free downgrade', () {
+      const currentMonth = '2026-12';
+
+      // 1. Group with 2 Pro users + 5 Free users stays capped at 5 restores & 10 maxMembers
+      final twoProMembers = <String, dynamic>{
+        'u_free1': {'name': 'Free 1', 'isPro': false, 'isLeader': false},
+        'u_pro1': {'name': 'Pro 1', 'isPro': true, 'isLeader': true},
+        'u_free2': {'name': 'Free 2', 'isPro': false, 'isLeader': false},
+        'u_free3': {'name': 'Free 3', 'isPro': false, 'isLeader': false},
+        'u_pro2': {'name': 'Pro 2', 'isPro': true, 'isLeader': false},
+        'u_free4': {'name': 'Free 4', 'isPro': false, 'isLeader': false},
+      };
+
+      final alreadyProState = FirebaseSyncService.recomputeGroupTier(
+        rawMembers: twoProMembers,
+        storedRestoresLeft: 4,
+        storedLastRestoreMonth: currentMonth,
+        currentMonth: currentMonth,
+        upgradingToPro: false,
+      );
+      expect(alreadyProState.isGroupPro, isTrue);
+      expect(alreadyProState.maxMembers, 10);
+      expect(alreadyProState.restoresLeft, 4);
+
+      // 2. When Leader Pro (u_pro1) leaves, remaining Pro user (u_pro2) takes leadership and group stays Pro
+      final afterFirstProLeft = Map<String, dynamic>.from(twoProMembers)
+        ..remove('u_pro1');
+      expect(FirebaseSyncService.selectNextLeaderUid(afterFirstProLeft), 'u_pro2');
+      final oneProRemaining = FirebaseSyncService.recomputeGroupTier(
+        rawMembers: afterFirstProLeft,
+        storedRestoresLeft: 4,
+        storedLastRestoreMonth: currentMonth,
+        currentMonth: currentMonth,
+      );
+      expect(oneProRemaining.isGroupPro, isTrue);
+      expect(oneProRemaining.maxMembers, 10);
+      expect(oneProRemaining.restoresLeft, 4);
+
+      // 3. When last Pro user (u_pro2) leaves and 5 Free members remain (>4):
+      //    maxMembers downgrades to 4 (closing new joins without kicking existing members),
+      //    and restoresLeft clamps down from 4 to 3 (Free monthly cap).
+      final allFreeRemaining = <String, dynamic>{
+        'u_free1': {'name': 'Free 1', 'isPro': false, 'isLeader': false},
+        'u_free2': {'name': 'Free 2', 'isPro': false, 'isLeader': false},
+        'u_free3': {'name': 'Free 3', 'isPro': false, 'isLeader': false},
+        'u_free4': {'name': 'Free 4', 'isPro': false, 'isLeader': false},
+        'u_free5': {'name': 'Free 5', 'isPro': false, 'isLeader': false},
+      };
+      final downgraded = FirebaseSyncService.recomputeGroupTier(
+        rawMembers: allFreeRemaining,
+        storedRestoresLeft: 4,
+        storedLastRestoreMonth: currentMonth,
+        currentMonth: currentMonth,
+      );
+      expect(downgraded.isGroupPro, isFalse);
+      expect(downgraded.maxMembers, 4);
+      expect(downgraded.restoresLeft, 3);
+      expect(allFreeRemaining.length, 5); // existing >4 members preserved
+
+      // 4. Snapshot parses shared restoresLeft & handles new calendar month reset
+      final snap = CloudGroupSnapshot.fromMap('WOK-555', {
+        'inviteCode': 'WOK-555',
+        'groupName': 'Shared Squad',
+        'leaderUid': 'u_pro2',
+        'maxMembers': 10,
+        'restoresLeft': 1,
+        'lastRestoreMonth': '2026-11',
+        'streakDays': 3,
+        'members': afterFirstProLeft,
+      });
+      expect(snap.isGroupPro, isTrue);
+      expect(snap.effectiveRestoresForMonth('2026-11'), 1);
+      expect(snap.effectiveRestoresForMonth('2026-12'), 5);
     });
   });
 }

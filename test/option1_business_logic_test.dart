@@ -211,8 +211,8 @@ void main() {
     });
   });
 
-  group('UC-07 Full Group & UC-04 Guard', () {
-    testWidgets('FULL99 code shows Grup sudah penuh message', (tester) async {
+  group('UC-07 Invite Code Validation & Debug Preset Removal', () {
+    testWidgets('Removed debug preset FULL99 fails 7-character WOK-123 validation cleanly', (tester) async {
       tester.view.physicalSize = const Size(1080, 2400);
       tester.view.devicePixelRatio = 2.625;
       addTearDown(() => tester.view.resetPhysicalSize());
@@ -241,7 +241,111 @@ void main() {
       await tester.tap(joinBtn);
       await tester.pumpAndSettle();
 
-      expect(find.textContaining('Grup sudah penuh'), findsOneWidget);
+      expect(
+        find.text('Use the 7-character format like WOK-123.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('Lunges doubles target reps per leg (16/30/40) and displays per-leg indicator', (tester) async {
+      expect(WorkoutDifficultySpec.beginnerSpec.targetRepsForExercise('Lunges'), 16);
+      expect(WorkoutDifficultySpec.intermediateSpec.targetRepsForExercise('Lunges'), 30);
+      expect(WorkoutDifficultySpec.advancedSpec.targetRepsForExercise('Lunges'), 40);
+
+      const plan = WorkoutDayPlan(
+        dayNumber: 2,
+        isRestDay: false,
+        category: 'Lower & Core',
+        exerciseNames: ['Lunges'],
+      );
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: WorkoutSessionScreen(
+            dayPlan: plan,
+            userName: 'Tester',
+            difficulty: 'Beginner',
+            enableLiveCamera: false,
+          ),
+        ),
+      );
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(find.text('/ 16 Reps (8/leg)'), findsOneWidget);
+    });
+
+    testWidgets('Create Group removes member stepper and auto-assigns tier max capacity (4 Free / 10 Pro)', (tester) async {
+      tester.view.physicalSize = const Size(1080, 2400);
+      tester.view.devicePixelRatio = 2.625;
+      addTearDown(() => tester.view.resetPhysicalSize());
+
+      int? createdFreeCapacity;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: GroupScreen(
+              userName: 'nabil',
+              hasGroup: false,
+              isPro: false,
+              onCreateGroup: (_, __, cap) => createdFreeCapacity = cap,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Create Group').first);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Free Tier • Up to 4 Members'), findsOneWidget);
+      expect(find.text('MEMBERS'), findsNothing);
+
+      await tester.enterText(find.byType(TextField), 'Squad Bebas');
+      final createBtn = find.widgetWithText(ElevatedButton, 'Create Group');
+      await tester.scrollUntilVisible(
+        createBtn,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(createBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(createBtn);
+      await tester.pumpAndSettle();
+      expect(createdFreeCapacity, 4);
+
+      int? createdProCapacity;
+      await tester.pumpWidget(
+        MaterialApp(
+          key: const ValueKey('pro_group_app'),
+          home: Scaffold(
+            body: GroupScreen(
+              userName: 'nabil',
+              hasGroup: false,
+              isPro: true,
+              onCreateGroup: (_, __, cap) => createdProCapacity = cap,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Create Group').first);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Pro Tier • Up to 10 Members'), findsOneWidget);
+      await tester.enterText(find.byType(TextField), 'Squad Pro');
+      final createProBtn = find.widgetWithText(ElevatedButton, 'Create Group');
+      await tester.scrollUntilVisible(
+        createProBtn,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(createProBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(createProBtn);
+      await tester.pumpAndSettle();
+      expect(createdProCapacity, 10);
     });
   });
 }

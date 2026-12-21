@@ -145,6 +145,7 @@ class UserAccountProgress {
   final String? lastCompletedDate;
   final int personalStreakDays;
   final int groupBestStreakDays;
+  final String? profilePhoto;
 
   const UserAccountProgress({
     required this.accountKey,
@@ -152,10 +153,10 @@ class UserAccountProgress {
     this.streakDays = 0,
     this.isUserCompleted = false,
     this.hasGroup = false,
-    this.groupName = 'gerup ketat',
+    this.groupName = '',
     this.isLeader = false,
-    this.inviteCode = 'WOK-882',
-    this.memberCount = 3,
+    this.inviteCode = '',
+    this.memberCount = 0,
     this.maxMembers = 4,
     this.isPro = false,
     this.restoresLeft = 3,
@@ -167,6 +168,7 @@ class UserAccountProgress {
     this.lastCompletedDate,
     this.personalStreakDays = 0,
     this.groupBestStreakDays = 0,
+    this.profilePhoto,
   });
 
   static String monthKeyFor(DateTime date) =>
@@ -193,14 +195,14 @@ class UserAccountProgress {
   }
 
   /// UC-08: Menghitung hari aktif program berdasarkan selisih hari ini dengan tanggal awal grup dibuat.
+  /// Di dalam grup, semua anggota selalu dikunci ke hari kalender grup yang sama agar tidak selisih hari.
   int computeEffectiveActiveDay({DateTime? now}) {
     final clampedStored = currentActiveDay.clamp(1, 30);
     if (!hasGroup || groupCreatedAt == null) return clampedStored;
     final ref = now ?? DateTime.now();
     final startDate = DateTime(groupCreatedAt!.year, groupCreatedAt!.month, groupCreatedAt!.day);
     final currentDate = DateTime(ref.year, ref.month, ref.day);
-    final elapsedDay = (currentDate.difference(startDate).inDays + 1).clamp(1, 30);
-    return elapsedDay > clampedStored ? elapsedDay : clampedStored;
+    return (currentDate.difference(startDate).inDays + 1).clamp(1, 30);
   }
 
   /// Menyelaraskan pergantian hari program (UC-08) untuk solo maupun grup,
@@ -214,6 +216,7 @@ class UserAccountProgress {
         ? computeEffectiveActiveDay(now: now)
         : currentActiveDay.clamp(1, 30);
     final bool dayAdvanced = effectiveDay > currentActiveDay;
+    final bool dayChanged = effectiveDay != currentActiveDay;
     final bool monthChanged =
         lastQuotaResetMonth != null && lastQuotaResetMonth != currentMonth;
 
@@ -231,7 +234,7 @@ class UserAccountProgress {
       }
     }
 
-    if (!dayAdvanced &&
+    if (!dayChanged &&
         !calendarDayChanged &&
         !missedPreviousDay &&
         !monthChanged &&
@@ -248,6 +251,23 @@ class UserAccountProgress {
       restoresLeft: monthChanged ? (isPro ? 5 : 3) : restoresLeft,
       lastQuotaResetMonth: currentMonth,
     );
+  }
+
+  /// Melindungi nilai streak & status grup yang live dari dokumen `groups/{code}`
+  /// agar snapshot `users/{uid}` yang lebih lama tidak menimpa angka streak kembali ke 0.
+  UserAccountProgress preserveLiveGroupState({
+    required int? liveGroupStreakDays,
+    required int? liveGroupBestStreakDays,
+    required bool? liveIsUserDoneToday,
+    DateTime? now,
+  }) {
+    if (!hasGroup) return this;
+    final merged = copyWith(
+      streakDays: liveGroupStreakDays ?? streakDays,
+      groupBestStreakDays: liveGroupBestStreakDays ?? groupBestStreakDays,
+      isUserCompleted: liveIsUserDoneToday ?? isUserCompleted,
+    );
+    return merged.syncForDate(now ?? DateTime.now());
   }
 
   int get totalWorkoutsCount =>
@@ -282,6 +302,8 @@ class UserAccountProgress {
     bool clearLastCompletedDate = false,
     int? personalStreakDays,
     int? groupBestStreakDays,
+    String? profilePhoto,
+    bool clearProfilePhoto = false,
   }) {
     return UserAccountProgress(
       accountKey: accountKey ?? this.accountKey,
@@ -307,6 +329,8 @@ class UserAccountProgress {
           : (lastCompletedDate ?? this.lastCompletedDate),
       personalStreakDays: personalStreakDays ?? this.personalStreakDays,
       groupBestStreakDays: groupBestStreakDays ?? this.groupBestStreakDays,
+      profilePhoto:
+          clearProfilePhoto ? null : (profilePhoto ?? this.profilePhoto),
     );
   }
 
@@ -332,6 +356,7 @@ class UserAccountProgress {
         'groupCreatedAt': groupCreatedAt?.toIso8601String(),
         'lastQuotaResetMonth': lastQuotaResetMonth,
         'lastCompletedDate': lastCompletedDate,
+        'profilePhoto': profilePhoto,
         'workoutHistory': workoutHistory.map((e) => e.toJson()).toList(),
       };
 
@@ -353,6 +378,7 @@ class UserAccountProgress {
 
     final cooldownRaw = map['cooldownUntil'] as String?;
     final groupCreatedRaw = map['groupCreatedAt'] as String?;
+    final rawPhoto = (map['profilePhoto'] as String?)?.trim();
 
     return UserAccountProgress(
       accountKey: accountKey,
@@ -360,10 +386,10 @@ class UserAccountProgress {
       streakDays: (map['streakDays'] as num?)?.toInt() ?? 0,
       isUserCompleted: (map['isUserCompleted'] as bool?) ?? false,
       hasGroup: (map['hasGroup'] as bool?) ?? false,
-      groupName: (map['groupName'] as String?) ?? 'gerup ketat',
+      groupName: (map['groupName'] as String?) ?? '',
       isLeader: (map['isLeader'] as bool?) ?? false,
-      inviteCode: (map['inviteCode'] as String?) ?? 'WOK-882',
-      memberCount: (map['memberCount'] as num?)?.toInt() ?? 3,
+      inviteCode: (map['inviteCode'] as String?) ?? '',
+      memberCount: (map['memberCount'] as num?)?.toInt() ?? 0,
       maxMembers: (map['maxMembers'] as num?)?.toInt() ?? defaultMaxMembers,
       isPro: isPro,
       restoresLeft: (map['restoresLeft'] as num?)?.toInt() ?? defaultRestores,
@@ -380,6 +406,8 @@ class UserAccountProgress {
           (map['personalStreakDays'] as num?)?.toInt() ?? 0,
       groupBestStreakDays:
           (map['groupBestStreakDays'] as num?)?.toInt() ?? 0,
+      profilePhoto:
+          (rawPhoto != null && rawPhoto.isNotEmpty) ? rawPhoto : null,
     );
   }
 }
@@ -426,8 +454,10 @@ class UserProgressService {
           streakDays: 0,
           isUserCompleted: false,
           hasGroup: false,
-          groupName: 'gerup ketat',
+          groupName: '',
           isLeader: false,
+          inviteCode: '',
+          memberCount: 0,
           isPro: false,
           restoresLeft: 3,
         );
@@ -456,10 +486,10 @@ class UserProgressService {
         streakDays: prefs.getInt('progress_${accountKey}_streak_days') ?? 0,
         isUserCompleted: prefs.getBool('progress_${accountKey}_is_completed') ?? false,
         hasGroup: prefs.getBool('progress_${accountKey}_has_group') ?? false,
-        groupName: prefs.getString('progress_${accountKey}_group_name') ?? 'gerup ketat',
+        groupName: prefs.getString('progress_${accountKey}_group_name') ?? '',
         isLeader: prefs.getBool('progress_${accountKey}_is_leader') ?? false,
-        inviteCode: prefs.getString('progress_${accountKey}_invite_code') ?? 'WOK-882',
-        memberCount: prefs.getInt('progress_${accountKey}_member_count') ?? 3,
+        inviteCode: prefs.getString('progress_${accountKey}_invite_code') ?? '',
+        memberCount: prefs.getInt('progress_${accountKey}_member_count') ?? 0,
         maxMembers: prefs.getInt('progress_${accountKey}_max_members') ?? defaultMaxMembers,
         isPro: isPro,
         restoresLeft: prefs.getInt('progress_${accountKey}_restores_left') ?? defaultRestores,
@@ -476,6 +506,7 @@ class UserProgressService {
             prefs.getInt('progress_${accountKey}_personal_streak_days') ?? 0,
         groupBestStreakDays:
             prefs.getInt('progress_${accountKey}_group_best_streak_days') ?? 0,
+        profilePhoto: prefs.getString('progress_${accountKey}_profile_photo'),
       );
       _memoryCache[accountKey] = loaded;
       return loaded;
@@ -550,6 +581,15 @@ class UserProgressService {
       );
     } else {
       await prefs.remove('progress_${key}_last_completed_date');
+    }
+
+    if (progress.profilePhoto != null && progress.profilePhoto!.isNotEmpty) {
+      await prefs.setString(
+        'progress_${key}_profile_photo',
+        progress.profilePhoto!,
+      );
+    } else {
+      await prefs.remove('progress_${key}_profile_photo');
     }
 
     await prefs.setString(

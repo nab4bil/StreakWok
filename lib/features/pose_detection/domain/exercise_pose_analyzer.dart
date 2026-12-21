@@ -19,10 +19,18 @@ enum ExerciseStage {
   holdGood,
 }
 
+/// Real-time camera & subject tracking state surfaced honestly in the UI.
+enum PoseTrackingStatus {
+  noPerson,
+  poorFramingOrLighting,
+  bodyDetected,
+}
+
 class PoseAnalysisResult {
   final bool repIncremented;
   final bool isHoldingForm;
   final ExerciseStage stage;
+  final PoseTrackingStatus trackingStatus;
   final String feedbackMessage;
   final double? primaryAngle;
   final double confidence;
@@ -31,6 +39,7 @@ class PoseAnalysisResult {
     this.repIncremented = false,
     this.isHoldingForm = false,
     required this.stage,
+    this.trackingStatus = PoseTrackingStatus.bodyDetected,
     required this.feedbackMessage,
     this.primaryAngle,
     this.confidence = 0.0,
@@ -44,6 +53,7 @@ class _SideBody {
   final LandmarkPoint hip;
   final LandmarkPoint knee;
   final LandmarkPoint ankle;
+  final bool hasVisibleAnkle;
   final double minVisibility;
   final double confidence;
 
@@ -54,6 +64,7 @@ class _SideBody {
     required this.hip,
     required this.knee,
     required this.ankle,
+    required this.hasVisibleAnkle,
     required this.minVisibility,
     required this.confidence,
   });
@@ -200,6 +211,12 @@ class ExercisePoseAnalyzer {
 
   PoseAnalysisResult analyze(PoseLandmarkResult result, {DateTime? now}) {
     final timestamp = now ?? result.timestamp;
+    if (result.landmarks.isEmpty || result.detectedPersonCount == 0) {
+      return _missingPose(
+        'Step into frame so your full body is visible',
+        trackingStatus: PoseTrackingStatus.noPerson,
+      );
+    }
     final byId = <int, LandmarkPoint>{
       for (final p in result.landmarks) p.id: p,
     };
@@ -300,6 +317,17 @@ class ExercisePoseAnalyzer {
       canEnterDownPhase: hasChestDescended,
       downBlockedPrompt: 'Lower chest toward floor',
       onReadyFrame: () {
+        _baselineShoulderY = _baselineShoulderY == null
+            ? side.shoulder.y
+            : math.min(_baselineShoulderY!, side.shoulder.y);
+        _baselineLiftHeight = _baselineLiftHeight == null
+            ? shoulderLift
+            : math.max(_baselineLiftHeight!, shoulderLift);
+        _baselineArmSpan = _baselineArmSpan == null
+            ? armSpan
+            : math.max(_baselineArmSpan!, armSpan);
+      },
+      onRepCompleted: () {
         _baselineShoulderY = side.shoulder.y;
         _baselineLiftHeight = shoulderLift;
         _baselineArmSpan = armSpan;
@@ -337,15 +365,15 @@ class ExercisePoseAnalyzer {
 
     if (smoothedKnee >= 140.0) {
       _downConfirmStreak = 0;
-      _baselineHipY = side.hip.y;
-      _baselineShoulderY = side.shoulder.y;
-      _baselineBodyHeight = bodyHeight;
       if (_stage == ExerciseStage.activePhase) {
         _upConfirmStreak++;
         if (_upConfirmStreak >= confirmFramesRequired && _canTriggerRep(now)) {
           _stage = ExerciseStage.ready;
           _upConfirmStreak = 0;
           _lastRepAt = now;
+          _baselineHipY = side.hip.y;
+          _baselineShoulderY = side.shoulder.y;
+          _baselineBodyHeight = bodyHeight;
           return PoseAnalysisResult(
             repIncremented: true,
             stage: _stage,
@@ -361,6 +389,15 @@ class ExercisePoseAnalyzer {
           confidence: side.confidence,
         );
       }
+      _baselineHipY = _baselineHipY == null
+          ? side.hip.y
+          : math.min(_baselineHipY!, side.hip.y);
+      _baselineShoulderY = _baselineShoulderY == null
+          ? side.shoulder.y
+          : math.min(_baselineShoulderY!, side.shoulder.y);
+      _baselineBodyHeight = _baselineBodyHeight == null
+          ? bodyHeight
+          : math.max(_baselineBodyHeight!, bodyHeight);
       _upConfirmStreak = 0;
       _stage = ExerciseStage.ready;
       return PoseAnalysisResult(
@@ -419,17 +456,25 @@ class ExercisePoseAnalyzer {
   }
 
   PoseAnalysisResult _analyzeSitUp(Map<int, LandmarkPoint> byId, DateTime now) {
-    final side = _bestVisibleSide(byId);
+    final side = _bestVisibleSide(byId, requireAnkle: false);
     if (side == null) {
       return _missingPose('Show full body side view on mat');
     }
     final qualityIssue = _validateSkeletonQuality(side);
     if (qualityIssue != null) return qualityIssue;
 
-    // Require hips and ankles grounded horizontally on mat (blocks standing & bowing).
-    final legSpan = _distance(side.hip, side.ankle);
-    final isGroundedOnMat = legSpan > 0 &&
-        (side.hip.y - side.ankle.y).abs() <= legSpan * 0.72;
+    // Require hips/knees grounded horizontally on mat (blocks standing & bowing),
+    // while allowing sit-ups when ankles are occluded behind bent knees.
+    final thighLen = _distance(side.hip, side.knee);
+    final bool isGroundedOnMat;
+    if (side.hasVisibleAnkle) {
+      final legSpan = _distance(side.hip, side.ankle);
+      isGroundedOnMat =
+          legSpan > 0 && (side.hip.y - side.ankle.y).abs() <= legSpan * 0.72;
+    } else {
+      isGroundedOnMat =
+          thighLen > 0 && (side.knee.y - side.hip.y) <= thighLen * 0.45;
+    }
     if (!isGroundedOnMat) {
       _resetStreaks();
       return PoseAnalysisResult(
@@ -442,12 +487,18 @@ class ExercisePoseAnalyzer {
     final hipAngle = _smooth(calculateAngle(side.shoulder, side.hip, side.knee));
     final torsoLen = _distance(side.shoulder, side.hip);
 
-    // Peak-counted cycle: lie back (>= 106 deg) -> curl up (<= 96 deg) counts rep
+    // Peak-counted cycle: lie back (>= 100 deg) -> curl up (<= 96 deg) counts rep
     // once torso visibly lifts upward, preventing flat-back leg pulls from cheating.
-    if (hipAngle >= 106.0) {
+    if (hipAngle >= 100.0) {
       _resetStreaks();
-      _baselineShoulderY = side.shoulder.y;
-      _baselineTorsoLength = torsoLen;
+      if (_stage == ExerciseStage.activePhase || _baselineShoulderY == null) {
+        _baselineShoulderY = side.shoulder.y;
+        _baselineTorsoLength = torsoLen;
+      } else {
+        // Keep the lowest mat-resting shoulder Y so starting a curl doesn't drag baseline up.
+        _baselineShoulderY = math.max(_baselineShoulderY!, side.shoulder.y);
+        _baselineTorsoLength = math.max(_baselineTorsoLength ?? 0.0, torsoLen);
+      }
       _stage = ExerciseStage.ready;
       return PoseAnalysisResult(
         stage: _stage,
@@ -457,12 +508,14 @@ class ExercisePoseAnalyzer {
       );
     }
 
-    if (hipAngle <= 96.0 && _stage == ExerciseStage.ready) {
+    final inCrunchZone =
+        hipAngle <= 96.0 || (_downConfirmStreak > 0 && hipAngle <= 98.0);
+    if (inCrunchZone && _stage == ExerciseStage.ready) {
       _upConfirmStreak = 0;
       final hasTorsoRisen = _baselineShoulderY == null ||
           _baselineTorsoLength == null ||
           (_baselineShoulderY! - side.shoulder.y) >=
-              _baselineTorsoLength! * 0.12;
+              _baselineTorsoLength! * 0.08;
       if (!hasTorsoRisen) {
         _downConfirmStreak = 0;
         return PoseAnalysisResult(
@@ -651,15 +704,15 @@ class ExercisePoseAnalyzer {
 
     if (standingAllStraight) {
       _downConfirmStreak = 0;
-      _baselineHipY = avgHipY;
-      _baselineShoulderY = side.shoulder.y;
-      _baselineBodyHeight = bodyHeight;
       if (_stage == ExerciseStage.activePhase) {
         _upConfirmStreak++;
         if (_upConfirmStreak >= confirmFramesRequired && _canTriggerRep(now)) {
           _stage = ExerciseStage.ready;
           _upConfirmStreak = 0;
           _lastRepAt = now;
+          _baselineHipY = avgHipY;
+          _baselineShoulderY = side.shoulder.y;
+          _baselineBodyHeight = bodyHeight;
           return PoseAnalysisResult(
             repIncremented: true,
             stage: _stage,
@@ -675,6 +728,15 @@ class ExercisePoseAnalyzer {
           confidence: side.confidence,
         );
       }
+      _baselineHipY = _baselineHipY == null
+          ? avgHipY
+          : math.min(_baselineHipY!, avgHipY);
+      _baselineShoulderY = _baselineShoulderY == null
+          ? side.shoulder.y
+          : math.min(_baselineShoulderY!, side.shoulder.y);
+      _baselineBodyHeight = _baselineBodyHeight == null
+          ? bodyHeight
+          : math.max(_baselineBodyHeight!, bodyHeight);
       _upConfirmStreak = 0;
       _stage = ExerciseStage.ready;
       return PoseAnalysisResult(
@@ -785,16 +847,17 @@ class ExercisePoseAnalyzer {
     bool canEnterDownPhase = true,
     String? downBlockedPrompt,
     VoidCallback? onReadyFrame,
+    VoidCallback? onRepCompleted,
   }) {
     if (angle >= upThreshold) {
       _downConfirmStreak = 0;
-      onReadyFrame?.call();
       if (_stage == ExerciseStage.activePhase) {
         _upConfirmStreak++;
         if (_upConfirmStreak >= confirmFramesRequired && _canTriggerRep(now)) {
           _stage = ExerciseStage.ready;
           _upConfirmStreak = 0;
           _lastRepAt = now;
+          onRepCompleted?.call();
           return PoseAnalysisResult(
             repIncremented: true,
             stage: _stage,
@@ -810,6 +873,7 @@ class ExercisePoseAnalyzer {
           confidence: confidence,
         );
       }
+      onReadyFrame?.call();
       _upConfirmStreak = 0;
       _stage = ExerciseStage.ready;
       return PoseAnalysisResult(
@@ -873,7 +937,7 @@ class ExercisePoseAnalyzer {
     }
 
     if (_prevRefScale != null &&
-        (refScale < _prevRefScale! * 0.55 || refScale > _prevRefScale! * 1.75)) {
+        (refScale < _prevRefScale! * 0.38 || refScale > _prevRefScale! * 2.35)) {
       return _missingPose('Hold steady • Tracking recalibrating');
     }
 
@@ -890,7 +954,10 @@ class ExercisePoseAnalyzer {
     _holdConfirmStreak = 0;
   }
 
-  PoseAnalysisResult _missingPose(String prompt) {
+  PoseAnalysisResult _missingPose(
+    String prompt, {
+    PoseTrackingStatus trackingStatus = PoseTrackingStatus.poorFramingOrLighting,
+  }) {
     _missingPoseFrames++;
     _resetStreaks();
     if (_missingPoseFrames > maxMissingFramesBeforeReset) {
@@ -899,6 +966,7 @@ class ExercisePoseAnalyzer {
     return PoseAnalysisResult(
       isHoldingForm: false,
       stage: ExerciseStage.waitingForPose,
+      trackingStatus: trackingStatus,
       feedbackMessage: prompt,
     );
   }
@@ -965,6 +1033,7 @@ class ExercisePoseAnalyzer {
   _SideBody? _bestVisibleSide(
     Map<int, LandmarkPoint> byId, {
     bool requireArm = false,
+    bool requireAnkle = true,
   }) {
     final left = _extractSide(
       byId,
@@ -975,6 +1044,7 @@ class ExercisePoseAnalyzer {
       kneeId: leftKneeId,
       ankleId: leftAnkleId,
       requireArm: requireArm,
+      requireAnkle: requireAnkle,
     );
     final right = _extractSide(
       byId,
@@ -985,6 +1055,7 @@ class ExercisePoseAnalyzer {
       kneeId: rightKneeId,
       ankleId: rightAnkleId,
       requireArm: requireArm,
+      requireAnkle: requireAnkle,
     );
     if (left != null && right != null) {
       return left.minVisibility >= right.minVisibility ? left : right;
@@ -1001,6 +1072,7 @@ class ExercisePoseAnalyzer {
     required int kneeId,
     required int ankleId,
     required bool requireArm,
+    required bool requireAnkle,
   }) {
     final shoulder = byId[shoulderId];
     final hip = byId[hipId];
@@ -1009,12 +1081,17 @@ class ExercisePoseAnalyzer {
     final elbow = byId[elbowId];
     final wrist = byId[wristId];
 
-    if (shoulder == null || hip == null || knee == null || ankle == null) {
+    if (shoulder == null || hip == null || knee == null) {
+      return null;
+    }
+    if (requireAnkle && ankle == null) {
       return null;
     }
     if (requireArm && (elbow == null || wrist == null)) {
       return null;
     }
+
+    final ankleVisible = ankle != null && ankle.visibility >= minDistalVisibility;
     final corePoints = <LandmarkPoint>[
       shoulder,
       hip,
@@ -1022,7 +1099,7 @@ class ExercisePoseAnalyzer {
       if (requireArm) elbow!,
     ];
     final distalPoints = <LandmarkPoint>[
-      ankle,
+      if (requireAnkle) ankle! else if (ankleVisible) ankle,
       if (requireArm) wrist!,
     ];
 
@@ -1046,7 +1123,8 @@ class ExercisePoseAnalyzer {
       wrist: wrist,
       hip: hip,
       knee: knee,
-      ankle: ankle,
+      ankle: ankleVisible ? ankle : knee,
+      hasVisibleAnkle: ankleVisible,
       minVisibility: minVis,
       confidence: sumVis / pointCount,
     );

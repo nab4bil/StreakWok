@@ -44,10 +44,10 @@ void main() {
     expect(find.text('Push-up'), findsOneWidget);
     expect(find.text('0'), findsOneWidget);
     expect(find.text('/ 12 Reps'), findsOneWidget);
-    expect(find.text('AI Pose Tracker Active'), findsOneWidget);
+    expect(find.text('Practice mode'), findsOneWidget);
   });
 
-  testWidgets('Top bar has Back button and no redundant pause button', (tester) async {
+  testWidgets('Top bar provides Back, Help, Audio, and manual Pause button', (tester) async {
     await tester.pumpWidget(
       const MaterialApp(
         home: WorkoutSessionScreen(
@@ -61,9 +61,17 @@ void main() {
     await tester.pump(const Duration(seconds: 4));
     await tester.pump(const Duration(milliseconds: 500));
 
-    // Back button is present, top-right Pause button is removed
+    // Back, Help, and manual Pause buttons are clearly visible
     expect(find.byTooltip('Back'), findsOneWidget);
-    expect(find.byTooltip('Pause'), findsNothing);
+    expect(find.byTooltip('Pause'), findsOneWidget);
+    expect(find.byKey(const Key('workout_help_btn')), findsOneWidget);
+
+    // Tapping manual Pause opens Pause overlay with exit & resume options
+    await tester.tap(find.byKey(const Key('workout_pause_btn')));
+    await tester.pump();
+    expect(find.text('Workout Paused'), findsOneWidget);
+    expect(find.text('Resume Workout'), findsOneWidget);
+    expect(find.text('Quit or Do It Later'), findsOneWidget);
   });
 
   testWidgets('UC-11: Back button triggers 3-option workout dialog (Keep Exercising, Do It Later, Quit Workout)', (tester) async {
@@ -319,5 +327,33 @@ void main() {
     expect(externalOnly.first.name, '3');
 
     expect(WorkoutSessionScreen.selectPrimaryCameras(const []), isEmpty);
+  });
+
+  testWidgets('WorkoutSessionScreen provides Mute / Unmute music button in active workout', (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: WorkoutSessionScreen(
+          dayPlan: testPlan,
+          userName: 'Tester',
+        ),
+      ),
+    );
+
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pump(const Duration(milliseconds: 500));
+
+    final muteBtn = find.byKey(const Key('workout_audio_mute_btn'));
+    expect(muteBtn, findsOneWidget);
+    expect(find.byIcon(Icons.volume_up_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.volume_off_rounded), findsNothing);
+
+    await tester.tap(muteBtn);
+    await tester.pump();
+    expect(find.byIcon(Icons.volume_off_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.volume_up_rounded), findsNothing);
+
+    await tester.tap(muteBtn);
+    await tester.pump();
+    expect(find.byIcon(Icons.volume_up_rounded), findsOneWidget);
   });
 }

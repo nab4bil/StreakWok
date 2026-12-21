@@ -14,16 +14,20 @@ class CloudGroupMember {
   final String name;
   final String initials;
   final bool isLeader;
+  final bool isPro;
   final String? lastCompletedDate;
   final int completedDay;
+  final String? profilePhoto;
 
   const CloudGroupMember({
     required this.uid,
     required this.name,
     required this.initials,
     required this.isLeader,
+    this.isPro = false,
     this.lastCompletedDate,
     this.completedDay = 1,
+    this.profilePhoto,
   });
 
   bool isDoneOn(String dateKey) => lastCompletedDate == dateKey;
@@ -33,13 +37,17 @@ class CloudGroupMember {
         'name': name,
         'initials': initials,
         'isLeader': isLeader,
+        'isPro': isPro,
         'lastCompletedDate': lastCompletedDate,
         'completedDay': completedDay,
+        if (profilePhoto != null && profilePhoto!.isNotEmpty)
+          'profilePhoto': profilePhoto,
       };
 
   factory CloudGroupMember.fromMap(String uid, Map<String, dynamic> map) {
     final name = ((map['name'] as String?) ?? 'Member').trim();
     final initialsRaw = (map['initials'] as String?)?.trim() ?? '';
+    final photoRaw = (map['profilePhoto'] as String?)?.trim();
     return CloudGroupMember(
       uid: uid,
       name: name,
@@ -47,8 +55,11 @@ class CloudGroupMember {
           ? initialsRaw
           : FirebaseSyncService.initialsFor(name),
       isLeader: (map['isLeader'] as bool?) ?? false,
+      isPro: (map['isPro'] as bool?) ?? false,
       lastCompletedDate: map['lastCompletedDate'] as String?,
       completedDay: (map['completedDay'] as num?)?.toInt() ?? 1,
+      profilePhoto:
+          (photoRaw != null && photoRaw.isNotEmpty) ? photoRaw : null,
     );
   }
 }
@@ -59,6 +70,8 @@ class CloudGroupSnapshot {
   final String leaderUid;
   final String workoutDifficulty;
   final int maxMembers;
+  final int restoresLeft;
+  final String? lastRestoreMonth;
   final DateTime? createdAt;
   final int streakDays;
   final int bestStreakDays;
@@ -74,6 +87,8 @@ class CloudGroupSnapshot {
     required this.leaderUid,
     required this.workoutDifficulty,
     required this.maxMembers,
+    this.restoresLeft = 3,
+    this.lastRestoreMonth,
     this.createdAt,
     required this.streakDays,
     this.bestStreakDays = 0,
@@ -83,6 +98,15 @@ class CloudGroupSnapshot {
     this.kickedUids = const [],
     this.activityLogs = const [],
   });
+
+  bool get isGroupPro => members.any((m) => m.isPro) || maxMembers >= 10;
+
+  int effectiveRestoresForMonth(String currentMonth) {
+    if (lastRestoreMonth != null && lastRestoreMonth != currentMonth) {
+      return isGroupPro ? 5 : 3;
+    }
+    return restoresLeft.clamp(0, isGroupPro ? 5 : 3);
+  }
 
   bool isRestoredOn(String dateKey) => lastRestoredDate == dateKey;
 
@@ -146,13 +170,21 @@ class CloudGroupSnapshot {
     }
     parsedLogs.sort((a, b) => b.completedAt.compareTo(a.completedAt));
 
+    final int parsedMax = (map['maxMembers'] as num?)?.toInt() ?? 4;
+    final bool derivedPro =
+        parsedMembers.any((m) => m.isPro) || parsedMax >= 10;
+    final int parsedRestores =
+        (map['restoresLeft'] as num?)?.toInt() ?? (derivedPro ? 5 : 3);
+
     return CloudGroupSnapshot(
       inviteCode: (map['inviteCode'] as String?) ?? code,
-      groupName: (map['groupName'] as String?) ?? 'gerup ketat',
+      groupName: (map['groupName'] as String?) ?? '',
       leaderUid: leaderUid,
       workoutDifficulty:
           (map['workoutDifficulty'] as String?) ?? 'Intermediate',
-      maxMembers: (map['maxMembers'] as num?)?.toInt() ?? 4,
+      maxMembers: parsedMax,
+      restoresLeft: parsedRestores.clamp(0, derivedPro ? 5 : 3),
+      lastRestoreMonth: map['lastRestoreMonth'] as String?,
       createdAt: createdRaw != null ? DateTime.tryParse(createdRaw) : null,
       streakDays: streakDays,
       bestStreakDays: bestStreakDays > streakDays ? bestStreakDays : streakDays,
@@ -247,7 +279,7 @@ class FirebaseSyncService {
       final googleAuth = await googleUser.authentication;
       if (googleAuth.idToken == null && googleAuth.accessToken == null) {
         return const CloudSignInResult(
-          errorMessage: 'Token autentikasi Google tidak tersedia.',
+          errorMessage: "Couldn't sign in with Google. Please try again.",
         );
       }
       final credential = GoogleAuthProvider.credential(
@@ -258,8 +290,10 @@ class FirebaseSyncService {
       return CloudSignInResult(user: userCred.user);
     } on FirebaseAuthException catch (e) {
       return CloudSignInResult(errorMessage: _friendlyAuthError(e));
-    } catch (e) {
-      return CloudSignInResult(errorMessage: 'Firebase Auth error: $e');
+    } catch (_) {
+      return const CloudSignInResult(
+        errorMessage: "Couldn't complete sign-in right now. Check your connection and try again.",
+      );
     }
   }
 
@@ -311,8 +345,10 @@ class FirebaseSyncService {
       );
     } on FirebaseException catch (e) {
       return CloudUserProfileResult(errorMessage: _friendlyFirestoreError(e));
-    } catch (e) {
-      return CloudUserProfileResult(errorMessage: 'Cloud load error: $e');
+    } catch (_) {
+      return const CloudUserProfileResult(
+        errorMessage: "Couldn't load your profile right now. Check your internet and try again.",
+      );
     }
   }
 
@@ -369,6 +405,8 @@ class FirebaseSyncService {
     required int capacity,
     required bool isUserCompleted,
     required int streakDays,
+    bool isPro = false,
+    String? profilePhoto,
   }) async {
     if (!isAvailable) {
       return const CloudGroupActionResult(success: false, fallbackAllowed: true);
@@ -376,6 +414,8 @@ class FirebaseSyncService {
     try {
       final random = Random();
       final now = DateTime.now();
+      final currentMonth = UserAccountProgress.monthKeyFor(now);
+      final int tierCapacity = isPro ? 10 : capacity.clamp(1, 4);
 
       for (int attempt = 0; attempt < 6; attempt++) {
         final code = 'WOK-${100 + random.nextInt(900)}';
@@ -391,8 +431,10 @@ class FirebaseSyncService {
             name: cleanName,
             initials: initialsFor(cleanName),
             isLeader: true,
+            isPro: isPro,
             lastCompletedDate: null,
             completedDay: 1,
+            profilePhoto: profilePhoto,
           ).toMap();
 
           final data = <String, dynamic>{
@@ -400,7 +442,9 @@ class FirebaseSyncService {
             'groupName': groupName.trim(),
             'leaderUid': uid,
             'workoutDifficulty': difficulty,
-            'maxMembers': capacity,
+            'maxMembers': tierCapacity,
+            'restoresLeft': isPro ? 5 : 3,
+            'lastRestoreMonth': currentMonth,
             'createdAt': now.toIso8601String(),
             'streakDays': 0,
             'bestStreakDays': 0,
@@ -422,17 +466,17 @@ class FirebaseSyncService {
 
       return const CloudGroupActionResult(
         success: false,
-        errorMessage: 'Gagal membuat kode grup unik, silakan coba lagi.',
+        errorMessage: "Couldn't generate a group code right now. Please try again.",
       );
     } on FirebaseException catch (e) {
       return CloudGroupActionResult(
         success: false,
         errorMessage: _friendlyFirestoreError(e),
       );
-    } catch (e) {
-      return CloudGroupActionResult(
+    } catch (_) {
+      return const CloudGroupActionResult(
         success: false,
-        errorMessage: 'Gagal membuat grup: $e',
+        errorMessage: "Couldn't create your group right now. Check your connection and try again.",
       );
     }
   }
@@ -443,6 +487,8 @@ class FirebaseSyncService {
     required String userName,
     required bool isUserCompleted,
     required int currentActiveDay,
+    bool isPro = false,
+    String? profilePhoto,
   }) async {
     final code = inviteCode.trim().toUpperCase();
     if (!isAvailable) {
@@ -450,7 +496,9 @@ class FirebaseSyncService {
     }
     try {
       final docRef = _db.collection('groups').doc(code);
-      final todayKey = UserAccountProgress.dateKeyFor(DateTime.now());
+      final now = DateTime.now();
+      final todayKey = UserAccountProgress.dateKeyFor(now);
+      final currentMonth = UserAccountProgress.monthKeyFor(now);
 
       return await _db.runTransaction<CloudGroupActionResult>((tx) async {
         final snap = await tx.get(docRef);
@@ -458,7 +506,7 @@ class FirebaseSyncService {
         if (!snap.exists || rawData == null) {
           return CloudGroupActionResult(
             success: false,
-            errorMessage: 'Grup dengan kode $code tidak ditemukan.',
+            errorMessage: "We couldn't find a group with code $code. Double-check with your group leader!",
           );
         }
 
@@ -466,12 +514,13 @@ class FirebaseSyncService {
         final rawMembers = Map<String, dynamic>.from(
           (rawData['members'] as Map?) ?? const {},
         );
+        final bool wasGroupPro = hasAnyProMember(rawMembers);
         final alreadyMember = rawMembers.containsKey(uid);
         if (!alreadyMember && rawMembers.length >= group.maxMembers) {
           return CloudGroupActionResult(
             success: false,
             errorMessage:
-                'Grup sudah penuh (${rawMembers.length}/${group.maxMembers} members).',
+                'This group is already full (${rawMembers.length}/${group.maxMembers} members).',
           );
         }
 
@@ -490,8 +539,7 @@ class FirebaseSyncService {
             ? ((existingMember?['completedDay'] as num?)?.toInt() ??
                 currentActiveDay)
             : (group.createdAt != null
-                ? (DateTime(DateTime.now().year, DateTime.now().month,
-                                DateTime.now().day)
+                ? (DateTime(now.year, now.month, now.day)
                             .difference(DateTime(
                                 group.createdAt!.year,
                                 group.createdAt!.month,
@@ -501,17 +549,29 @@ class FirebaseSyncService {
                     .clamp(1, 30)
                 : 1);
 
+        final bool memberIsPro =
+            isPro || ((existingMember?['isPro'] as bool?) ?? false);
         rawMembers[uid] = CloudGroupMember(
           uid: uid,
           name: cleanName,
           initials: initialsFor(cleanName),
           isLeader: isLeader,
+          isPro: memberIsPro,
           lastCompletedDate: memberCompletedDate,
           completedDay: memberDay,
+          profilePhoto: profilePhoto ?? (existingMember?['profilePhoto'] as String?),
         ).toMap();
 
         final updatedKicked = List<String>.from(group.kickedUids)
           ..removeWhere((id) => id == uid);
+
+        final tierState = recomputeGroupTier(
+          rawMembers: rawMembers,
+          storedRestoresLeft: (rawData['restoresLeft'] as num?)?.toInt(),
+          storedLastRestoreMonth: rawData['lastRestoreMonth'] as String?,
+          currentMonth: currentMonth,
+          upgradingToPro: !wasGroupPro && memberIsPro,
+        );
 
         final streakUpdate = _recalculateStreakAfterChange(
           rawData: rawData,
@@ -529,6 +589,9 @@ class FirebaseSyncService {
         final updatedMap = Map<String, dynamic>.from(rawData)
           ..['members'] = rawMembers
           ..['kickedUids'] = updatedKicked
+          ..['maxMembers'] = tierState.maxMembers
+          ..['restoresLeft'] = tierState.restoresLeft
+          ..['lastRestoreMonth'] = currentMonth
           ..['streakDays'] = streakUpdate.streakDays
           ..['bestStreakDays'] = streakUpdate.bestStreakDays
           ..['lastStreakIncrementDate'] =
@@ -539,6 +602,9 @@ class FirebaseSyncService {
         tx.update(docRef, {
           'members': rawMembers,
           'kickedUids': updatedKicked,
+          'maxMembers': tierState.maxMembers,
+          'restoresLeft': tierState.restoresLeft,
+          'lastRestoreMonth': currentMonth,
           'streakDays': streakUpdate.streakDays,
           'bestStreakDays': streakUpdate.bestStreakDays,
           'lastStreakIncrementDate': streakUpdate.lastStreakIncrementDate,
@@ -556,10 +622,10 @@ class FirebaseSyncService {
         success: false,
         errorMessage: _friendlyFirestoreError(e),
       );
-    } catch (e) {
-      return CloudGroupActionResult(
+    } catch (_) {
+      return const CloudGroupActionResult(
         success: false,
-        errorMessage: 'Gagal bergabung ke grup: $e',
+        errorMessage: "Couldn't join the group right now. Check your connection and try again.",
       );
     }
   }
@@ -590,6 +656,7 @@ class FirebaseSyncService {
     required bool isCompletedToday,
     required int currentActiveDay,
     int? completedDayNumber,
+    String? profilePhoto,
   }) async {
     if (!isAvailable) return;
     final code = inviteCode.trim().toUpperCase();
@@ -610,6 +677,8 @@ class FirebaseSyncService {
           rawMembers[uid] as Map? ?? const {},
         );
         final cleanName = userName.trim();
+        final resolvedPhoto =
+            profilePhoto ?? (existingMember['profilePhoto'] as String?);
         rawMembers[uid] = {
           ...existingMember,
           'uid': uid,
@@ -617,6 +686,8 @@ class FirebaseSyncService {
           'initials': initialsFor(cleanName),
           'lastCompletedDate': isCompletedToday ? todayKey : null,
           'completedDay': currentActiveDay,
+          if (resolvedPhoto != null && resolvedPhoto.isNotEmpty)
+            'profilePhoto': resolvedPhoto,
         };
 
         final streakUpdate = _recalculateStreakAfterChange(
@@ -646,18 +717,190 @@ class FirebaseSyncService {
     }
   }
 
-  Future<bool> updateGroupDifficulty({
+  Future<void> updateGroupMemberPhoto({
     required String inviteCode,
-    required String difficulty,
+    required String uid,
+    required String? profilePhoto,
+  }) async {
+    if (!isAvailable) return;
+    final code = inviteCode.trim().toUpperCase();
+    try {
+      final docRef = _db.collection('groups').doc(code);
+      await _db.runTransaction((tx) async {
+        final snap = await tx.get(docRef);
+        final rawData = snap.data();
+        if (!snap.exists || rawData == null) return;
+        final rawMembers = Map<String, dynamic>.from(
+          (rawData['members'] as Map?) ?? const {},
+        );
+        if (!rawMembers.containsKey(uid)) return;
+        final member = Map<String, dynamic>.from(
+          rawMembers[uid] as Map? ?? const {},
+        );
+        if (profilePhoto != null && profilePhoto.isNotEmpty) {
+          member['profilePhoto'] = profilePhoto;
+        } else {
+          member.remove('profilePhoto');
+        }
+        rawMembers[uid] = member;
+        tx.update(docRef, {
+          'members': rawMembers,
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+      });
+    } catch (e) {
+      debugPrint('updateGroupMemberPhoto failed: $e');
+    }
+  }
+
+  /// Returns true if at least one member in [rawMembers] holds an active Pro plan.
+  static bool hasAnyProMember(Map<String, dynamic> rawMembers) {
+    return rawMembers.values.any(
+      (v) => v is Map && (v['isPro'] as bool?) == true,
+    );
+  }
+
+  /// Derives group tier capacity and shared monthly restore quota (`Opsi A`):
+  /// - Any Pro member in group (>= 1) => maxMembers = 10, monthly cap = 5.
+  /// - No Pro members remaining => maxMembers = 4 (without kicking existing >4 members; blocks new joins), monthly cap = 3.
+  static ({bool isGroupPro, int maxMembers, int restoresLeft})
+      recomputeGroupTier({
+    required Map<String, dynamic> rawMembers,
+    required int? storedRestoresLeft,
+    required String? storedLastRestoreMonth,
+    required String currentMonth,
+    bool upgradingToPro = false,
+  }) {
+    final bool isGroupPro = hasAnyProMember(rawMembers);
+    final int maxMembers = isGroupPro ? 10 : 4;
+    final int monthlyCap = isGroupPro ? 5 : 3;
+
+    int restoresLeft;
+    if (storedLastRestoreMonth != null &&
+        storedLastRestoreMonth != currentMonth) {
+      restoresLeft = monthlyCap;
+    } else if (storedRestoresLeft == null) {
+      restoresLeft = monthlyCap;
+    } else if (upgradingToPro && isGroupPro) {
+      restoresLeft = 5;
+    } else {
+      restoresLeft = storedRestoresLeft.clamp(0, monthlyCap);
+    }
+
+    return (
+      isGroupPro: isGroupPro,
+      maxMembers: maxMembers,
+      restoresLeft: restoresLeft,
+    );
+  }
+
+  /// Selects the successor leader UID preferring any remaining Pro member first.
+  static String selectNextLeaderUid(Map<String, dynamic> rawMembers) {
+    for (final entry in rawMembers.entries) {
+      if (entry.value is Map && (entry.value as Map)['isPro'] == true) {
+        return entry.key;
+      }
+    }
+    return rawMembers.keys.first;
+  }
+
+  /// Syncs a member's Pro upgrade into the group document so any member upgrading
+  /// elevates the group to Pro capacity (10) and unlocks 5 shared monthly restores
+  /// on Free -> Pro transition.
+  Future<bool> syncMemberProStatus({
+    required String inviteCode,
+    required String uid,
+    required bool isPro,
   }) async {
     if (!isAvailable) return false;
     final code = inviteCode.trim().toUpperCase();
+    final currentMonth = UserAccountProgress.monthKeyFor(DateTime.now());
     try {
-      await _db.collection('groups').doc(code).update({
-        'workoutDifficulty': difficulty,
-        'updatedAt': FieldValue.serverTimestamp(),
+      final docRef = _db.collection('groups').doc(code);
+      return await _db.runTransaction<bool>((tx) async {
+        final snap = await tx.get(docRef);
+        final rawData = snap.data();
+        if (!snap.exists || rawData == null) return false;
+
+        final rawMembers = Map<String, dynamic>.from(
+          (rawData['members'] as Map?) ?? const {},
+        );
+        if (!rawMembers.containsKey(uid)) return false;
+
+        final bool wasGroupPro = hasAnyProMember(rawMembers);
+        final member = Map<String, dynamic>.from(
+          rawMembers[uid] as Map? ?? const {},
+        )..['isPro'] = isPro;
+        rawMembers[uid] = member;
+
+        final tierState = recomputeGroupTier(
+          rawMembers: rawMembers,
+          storedRestoresLeft: (rawData['restoresLeft'] as num?)?.toInt(),
+          storedLastRestoreMonth: rawData['lastRestoreMonth'] as String?,
+          currentMonth: currentMonth,
+          upgradingToPro: !wasGroupPro && isPro,
+        );
+
+        tx.update(docRef, {
+          'members': rawMembers,
+          'maxMembers': tierState.maxMembers,
+          'restoresLeft': tierState.restoresLeft,
+          'lastRestoreMonth': currentMonth,
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+        return true;
       });
-      return true;
+    } catch (e) {
+      debugPrint('syncMemberProStatus failed: $e');
+      return false;
+    }
+  }
+
+  /// Evaluates whether [actorUid] is the authorized leader of [groupData].
+  static bool isGroupLeader({
+    required Map<String, dynamic> groupData,
+    required String? actorUid,
+  }) {
+    final leaderUid = (groupData['leaderUid'] as String?)?.trim() ?? '';
+    final uid = actorUid?.trim() ?? '';
+    return leaderUid.isNotEmpty && uid.isNotEmpty && leaderUid == uid;
+  }
+
+  /// Evaluates whether [actorUid] may kick [targetUid] from [groupData].
+  static bool canKickMember({
+    required Map<String, dynamic> groupData,
+    required String? actorUid,
+    required String targetUid,
+  }) {
+    final target = targetUid.trim();
+    final actor = actorUid?.trim() ?? '';
+    if (target.isEmpty || actor.isEmpty || target == actor) return false;
+    return isGroupLeader(groupData: groupData, actorUid: actor);
+  }
+
+  Future<bool> updateGroupDifficulty({
+    required String inviteCode,
+    required String difficulty,
+    String? actorUid,
+  }) async {
+    if (!isAvailable) return false;
+    final resolvedActorUid = actorUid ?? currentUser?.uid;
+    final code = inviteCode.trim().toUpperCase();
+    try {
+      final docRef = _db.collection('groups').doc(code);
+      return await _db.runTransaction<bool>((tx) async {
+        final snap = await tx.get(docRef);
+        final rawData = snap.data();
+        if (!snap.exists || rawData == null) return false;
+        if (!isGroupLeader(groupData: rawData, actorUid: resolvedActorUid)) {
+          return false;
+        }
+        tx.update(docRef, {
+          'workoutDifficulty': difficulty,
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+        return true;
+      });
     } catch (e) {
       debugPrint('updateGroupDifficulty failed: $e');
       return false;
@@ -667,15 +910,26 @@ class FirebaseSyncService {
   Future<bool> updateGroupCapacity({
     required String inviteCode,
     required int maxMembers,
+    String? actorUid,
   }) async {
     if (!isAvailable) return false;
+    final resolvedActorUid = actorUid ?? currentUser?.uid;
     final code = inviteCode.trim().toUpperCase();
     try {
-      await _db.collection('groups').doc(code).update({
-        'maxMembers': maxMembers,
-        'updatedAt': FieldValue.serverTimestamp(),
+      final docRef = _db.collection('groups').doc(code);
+      return await _db.runTransaction<bool>((tx) async {
+        final snap = await tx.get(docRef);
+        final rawData = snap.data();
+        if (!snap.exists || rawData == null) return false;
+        if (!isGroupLeader(groupData: rawData, actorUid: resolvedActorUid)) {
+          return false;
+        }
+        tx.update(docRef, {
+          'maxMembers': maxMembers,
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+        return true;
       });
-      return true;
     } catch (e) {
       debugPrint('updateGroupCapacity failed: $e');
       return false;
@@ -713,12 +967,31 @@ class FirebaseSyncService {
     final code = inviteCode.trim().toUpperCase();
     final now = DateTime.now();
     final todayKey = UserAccountProgress.dateKeyFor(now);
+    final currentMonth = UserAccountProgress.monthKeyFor(now);
     try {
       final docRef = _db.collection('groups').doc(code);
-      await _db.runTransaction((tx) async {
+      return await _db.runTransaction<bool>((tx) async {
         final snap = await tx.get(docRef);
         final rawData = snap.data();
-        if (!snap.exists || rawData == null) return;
+        if (!snap.exists || rawData == null) return false;
+
+        final rawMembers = Map<String, dynamic>.from(
+          (rawData['members'] as Map?) ?? const {},
+        );
+        final tierState = recomputeGroupTier(
+          rawMembers: rawMembers,
+          storedRestoresLeft: (rawData['restoresLeft'] as num?)?.toInt(),
+          storedLastRestoreMonth: rawData['lastRestoreMonth'] as String?,
+          currentMonth: currentMonth,
+        );
+        final bool alreadyRestoredToday =
+            rawData['lastRestoredDate'] == todayKey;
+        if (!alreadyRestoredToday && tierState.restoresLeft <= 0) {
+          return false;
+        }
+        final int updatedRestores = alreadyRestoredToday
+            ? tierState.restoresLeft
+            : tierState.restoresLeft - 1;
 
         final group = CloudGroupSnapshot.fromMap(code, rawData);
         int streakDays = group.effectiveStreakForDate(now);
@@ -729,9 +1002,6 @@ class FirebaseSyncService {
         }
         final int bestStreakDays =
             streakDays > group.bestStreakDays ? streakDays : group.bestStreakDays;
-        final rawMembers = Map<String, dynamic>.from(
-          (rawData['members'] as Map?) ?? const {},
-        );
         final elapsedDay = group.createdAt != null
             ? (DateTime(now.year, now.month, now.day)
                         .difference(DateTime(group.createdAt!.year,
@@ -753,11 +1023,14 @@ class FirebaseSyncService {
           'lastStreakIncrementDate': lastInc,
           'streakDays': streakDays,
           'bestStreakDays': bestStreakDays,
+          'restoresLeft': updatedRestores,
+          'lastRestoreMonth': currentMonth,
+          'maxMembers': tierState.maxMembers,
           'dailyLogs': updatedLogs,
           'updatedAt': FieldValue.serverTimestamp(),
         });
+        return true;
       });
-      return true;
     } catch (e) {
       debugPrint('restoreGroupStreak failed: $e');
       return false;
@@ -767,16 +1040,27 @@ class FirebaseSyncService {
   Future<bool> kickMember({
     required String inviteCode,
     required String targetUid,
+    String? actorUid,
   }) async {
     if (!isAvailable) return false;
+    final resolvedActorUid = actorUid ?? currentUser?.uid;
     final code = inviteCode.trim().toUpperCase();
-    final todayKey = UserAccountProgress.dateKeyFor(DateTime.now());
+    final now = DateTime.now();
+    final todayKey = UserAccountProgress.dateKeyFor(now);
+    final currentMonth = UserAccountProgress.monthKeyFor(now);
     try {
       final docRef = _db.collection('groups').doc(code);
-      await _db.runTransaction((tx) async {
+      final kickedOk = await _db.runTransaction<bool>((tx) async {
         final snap = await tx.get(docRef);
         final rawData = snap.data();
-        if (!snap.exists || rawData == null) return;
+        if (!snap.exists || rawData == null) return false;
+        if (!canKickMember(
+          groupData: rawData,
+          actorUid: resolvedActorUid,
+          targetUid: targetUid,
+        )) {
+          return false;
+        }
 
         final rawMembers = Map<String, dynamic>.from(
           (rawData['members'] as Map?) ?? const {},
@@ -788,6 +1072,13 @@ class FirebaseSyncService {
         if (!kicked.contains(targetUid)) {
           kicked.add(targetUid);
         }
+
+        final tierState = recomputeGroupTier(
+          rawMembers: rawMembers,
+          storedRestoresLeft: (rawData['restoresLeft'] as num?)?.toInt(),
+          storedLastRestoreMonth: rawData['lastRestoreMonth'] as String?,
+          currentMonth: currentMonth,
+        );
 
         final streakUpdate = _recalculateStreakAfterChange(
           rawData: rawData,
@@ -805,13 +1096,19 @@ class FirebaseSyncService {
         tx.update(docRef, {
           'members': rawMembers,
           'kickedUids': kicked,
+          'maxMembers': tierState.maxMembers,
+          'restoresLeft': tierState.restoresLeft,
+          'lastRestoreMonth': currentMonth,
           'streakDays': streakUpdate.streakDays,
           'bestStreakDays': streakUpdate.bestStreakDays,
           'lastStreakIncrementDate': streakUpdate.lastStreakIncrementDate,
           'dailyLogs': updatedLogs,
           'updatedAt': FieldValue.serverTimestamp(),
         });
+        return true;
       });
+
+      if (!kickedOk) return false;
 
       // Best-effort clear kicked user's cloud group fields immediately if rules permit.
       try {
@@ -839,7 +1136,9 @@ class FirebaseSyncService {
   }) async {
     if (!isAvailable) return false;
     final code = inviteCode.trim().toUpperCase();
-    final todayKey = UserAccountProgress.dateKeyFor(DateTime.now());
+    final now = DateTime.now();
+    final todayKey = UserAccountProgress.dateKeyFor(now);
+    final currentMonth = UserAccountProgress.monthKeyFor(now);
     try {
       final docRef = _db.collection('groups').doc(code);
       await _db.runTransaction((tx) async {
@@ -858,12 +1157,19 @@ class FirebaseSyncService {
 
         String leaderUid = (rawData['leaderUid'] as String?) ?? '';
         if (leaderUid == uid || !rawMembers.containsKey(leaderUid)) {
-          leaderUid = rawMembers.keys.first;
+          leaderUid = selectNextLeaderUid(rawMembers);
           final nextLeader = Map<String, dynamic>.from(
             rawMembers[leaderUid] as Map? ?? const {},
           )..['isLeader'] = true;
           rawMembers[leaderUid] = nextLeader;
         }
+
+        final tierState = recomputeGroupTier(
+          rawMembers: rawMembers,
+          storedRestoresLeft: (rawData['restoresLeft'] as num?)?.toInt(),
+          storedLastRestoreMonth: rawData['lastRestoreMonth'] as String?,
+          currentMonth: currentMonth,
+        );
 
         final streakUpdate = _recalculateStreakAfterChange(
           rawData: rawData,
@@ -881,6 +1187,9 @@ class FirebaseSyncService {
         tx.update(docRef, {
           'members': rawMembers,
           'leaderUid': leaderUid,
+          'maxMembers': tierState.maxMembers,
+          'restoresLeft': tierState.restoresLeft,
+          'lastRestoreMonth': currentMonth,
           'streakDays': streakUpdate.streakDays,
           'bestStreakDays': streakUpdate.bestStreakDays,
           'lastStreakIncrementDate': streakUpdate.lastStreakIncrementDate,
@@ -986,9 +1295,9 @@ class FirebaseSyncService {
   }
 
   static const String sddOfflineLoginMessage =
-      'Sistem gagal terhubung, periksa jaringan Anda';
+      "Can't connect right now. Check your internet and try again.";
 
-  /// Maps connectivity/login errors to the standard SDD UC-01 message when offline.
+  /// Maps connectivity/login errors to friendly casual English messages with next steps.
   static String friendlyLoginError(Object error) {
     if (error is SocketException) {
       return sddOfflineLoginMessage;
@@ -998,9 +1307,9 @@ class FirebaseSyncService {
         return sddOfflineLoginMessage;
       }
       if (error.code == 'operation-not-allowed') {
-        return 'Login Google belum diaktifkan di Firebase Console > Authentication.';
+        return 'Google Sign-In is temporarily unavailable. Please try again later.';
       }
-      return 'Firebase Auth error (${error.code}): ${error.message ?? 'unknown'}';
+      return "Couldn't sign you in right now. Please try again in a moment.";
     }
     if (error is FirebaseException &&
         (error.code == 'unavailable' ||
@@ -1024,7 +1333,7 @@ class FirebaseSyncService {
         raw.contains('network-request-failed')) {
       return sddOfflineLoginMessage;
     }
-    return 'Google Sign-In: $error';
+    return "Couldn't sign in with Google. Please try again.";
   }
 
   String _friendlyAuthError(FirebaseAuthException e) => friendlyLoginError(e);
@@ -1032,11 +1341,11 @@ class FirebaseSyncService {
   String _friendlyFirestoreError(FirebaseException e) {
     switch (e.code) {
       case 'permission-denied':
-        return 'Akses Firestore ditolak. Periksa Firestore Rules di Firebase Console.';
+        return "You don't have access to do that right now. Try signing out and back in.";
       case 'unavailable':
-        return 'Layanan Cloud Firestore sedang tidak terjangkau (offline).';
+        return "You appear to be offline. Check your internet connection and try again.";
       default:
-        return 'Firestore error (${e.code}): ${e.message ?? 'unknown'}';
+        return "Something went wrong syncing your data. Please try again in a moment.";
     }
   }
 }

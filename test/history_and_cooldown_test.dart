@@ -241,7 +241,7 @@ void main() {
 
       expect(find.byKey(const Key('group_cooldown_banner')), findsOneWidget);
       expect(
-        find.text('Anda belum bisa bergabung grup selama 5 hari'),
+        find.text('You can join a new group in 5 more days.'),
         findsOneWidget,
       );
 
@@ -256,7 +256,7 @@ void main() {
 
       expect(joined, isFalse);
       expect(
-        find.text('Anda belum bisa bergabung grup selama 5 hari'),
+        find.text('You can join a new group in 5 more days.'),
         findsWidgets,
       );
     });
@@ -317,7 +317,7 @@ void main() {
       expect(savedAfterLeave.remainingCooldownDays(), 7);
 
       expect(
-        find.text('Anda belum bisa bergabung grup selama 7 hari'),
+        find.text('You can join a new group in 7 more days.'),
         findsOneWidget,
       );
 
@@ -341,7 +341,7 @@ void main() {
       final savedAfterAttempt = await UserProgressService.loadProgress(accountKey);
       expect(savedAfterAttempt.hasGroup, isFalse);
       expect(
-        find.text('Anda belum bisa bergabung grup selama 7 hari'),
+        find.text('You can join a new group in 7 more days.'),
         findsNWidgets(2),
       );
     });

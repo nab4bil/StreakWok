@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -5,8 +6,12 @@ import 'package:intl/intl.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/navigation/slide_page_route.dart';
 import '../../../core/services/user_progress_service.dart';
+import '../../../core/utils/group_validation.dart';
+import '../../../core/widgets/user_avatar.dart';
 import '../../dashboard/domain/workout_plan_model.dart';
+import '../../help/presentation/help_faq_screen.dart';
 import '../../profile/presentation/upgrade_pro_sheet.dart';
+import 'group_form_widgets.dart';
 import 'group_history_screen.dart';
 
 class GroupScreen extends StatefulWidget {
@@ -36,6 +41,7 @@ class GroupScreen extends StatefulWidget {
   final bool? isPastDeadline;
   final bool? isRestoreDeadlineExpired;
   final bool isPro;
+  final bool? isGroupPro;
   final DateTime? cooldownUntil;
   final DateTime? groupCreatedAt;
   final String workoutDifficulty;
@@ -52,17 +58,18 @@ class GroupScreen extends StatefulWidget {
     required this.userName,
     this.isUserCompleted = false,
     this.hasGroup = true,
-    this.groupName = 'gerup ketat',
+    this.groupName = '',
     this.isLeader = false,
     this.currentActiveDay = 1,
     this.streakDays = 0,
-    this.inviteCode = 'WOK-882',
-    this.memberCount = 3,
+    this.inviteCode = '',
+    this.memberCount = 1,
     this.maxMembers = 4,
     this.initialRestoresLeft,
     this.isPastDeadline,
     this.isRestoreDeadlineExpired,
     this.isPro = false,
+    this.isGroupPro,
     this.cooldownUntil,
     this.groupCreatedAt,
     this.workoutDifficulty = 'Intermediate',
@@ -98,6 +105,7 @@ class GroupMemberItem {
   final bool isLeader;
   final bool isDone;
   final bool isCurrentUser;
+  final String? profilePhoto;
 
   GroupMemberItem({
     required this.id,
@@ -107,6 +115,7 @@ class GroupMemberItem {
     required this.isLeader,
     required this.isDone,
     this.isCurrentUser = false,
+    this.profilePhoto,
   });
 }
 
@@ -117,9 +126,10 @@ class _GroupScreenState extends State<GroupScreen>
   final TextEditingController _joinCodeController = TextEditingController();
   final TextEditingController _createNameController = TextEditingController();
   String _createDifficulty = 'Intermediate';
-  int _createCapacity = 4;
   String? _joinFeedback;
   bool _isJoinError = false;
+  String? _createNameError;
+  Timer? _countdownRefreshTimer;
 
   late bool _isLeaderMode;
   late List<GroupMemberItem> _members;
@@ -130,6 +140,8 @@ class _GroupScreenState extends State<GroupScreen>
 
   late AnimationController _jiggleController;
   late Animation<double> _jiggleAnimation;
+
+  bool get _effectiveGroupPro => widget.isGroupPro ?? _isPro;
 
   @override
   void initState() {
@@ -142,6 +154,15 @@ class _GroupScreenState extends State<GroupScreen>
       _isStreakRestored = widget.cloudIsStreakRestoredToday!;
     }
     _initMembers();
+
+    _countdownRefreshTimer = Timer.periodic(
+      const Duration(seconds: 30),
+      (_) {
+        if (mounted && widget.hasGroup) {
+          setState(() {});
+        }
+      },
+    );
 
     _jiggleController = AnimationController(
       vsync: this,
@@ -194,7 +215,7 @@ class _GroupScreenState extends State<GroupScreen>
     if (oldWidget.isPro != widget.isPro) {
       setState(() {
         _isPro = widget.isPro;
-        if (_isPro && _restoresLeft < 5) {
+        if (_isPro && widget.isGroupPro != true && _restoresLeft < 5) {
           _restoresLeft = 5;
         }
       });
@@ -440,7 +461,7 @@ class _GroupScreenState extends State<GroupScreen>
               fontWeight: FontWeight.w800, color: Color(0xFF1A1D1E)),
         ),
         content: Text(
-          'Are you sure you want to remove ${member.name} from ${widget.groupName}?\n\nIf all remaining members have completed today\'s workout, the group streak will immediately reignite.',
+          'Are you sure you want to remove ${member.name} from ${widget.groupName}?\n\nIf everyone else has finished today\'s workout, your group streak will light right back up.',
           style: const TextStyle(fontSize: 13, color: Color(0xFF6B7280)),
         ),
         actions: [
@@ -485,8 +506,8 @@ class _GroupScreenState extends State<GroupScreen>
       SnackBar(
         content: Text(
           allRemainingDone
-              ? '${member.name} removed. Group streak reignited!'
-              : '${member.name} removed from group.',
+              ? '${member.name} removed. Group streak is back on!'
+              : '${member.name} removed from the group.',
         ),
         backgroundColor: const Color(0xFF1A1D1E),
         behavior: SnackBarBehavior.floating,
@@ -563,17 +584,11 @@ class _GroupScreenState extends State<GroupScreen>
                             Expanded(
                               child: Row(
                                 children: [
-                                  CircleAvatar(
-                                    radius: 18,
-                                    backgroundColor: const Color(0xFF00D09E),
-                                    child: Text(
-                                      member.initials,
-                                      style: const TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w700,
-                                        color: Colors.white,
-                                      ),
-                                    ),
+                                  UserAvatar(
+                                    size: 36,
+                                    fontSize: 12,
+                                    photoSource: member.profilePhoto,
+                                    fallbackText: member.initials,
                                   ),
                                   const SizedBox(width: 12),
                                   Expanded(
@@ -658,10 +673,19 @@ class _GroupScreenState extends State<GroupScreen>
 
   @override
   void dispose() {
+    _countdownRefreshTimer?.cancel();
     _jiggleController.dispose();
     _joinCodeController.dispose();
     _createNameController.dispose();
     super.dispose();
+  }
+
+  void _openStreakHelp() {
+    Navigator.of(context).push(
+      SlidePageRoute(
+        builder: (_) => const HelpFaqScreen(initialSection: HelpFaqSection.streak),
+      ),
+    );
   }
 
   void _copyInviteCode() {
@@ -719,7 +743,7 @@ class _GroupScreenState extends State<GroupScreen>
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: const Text(
-              'Waktu habis: batas restore grup jam 13.00 telah terlewati.'),
+              "Time's up! The 1:00 PM streak restore window has closed for today."),
           duration: const Duration(seconds: 3),
           backgroundColor: const Color(0xFFEF4444),
           behavior: SnackBarBehavior.floating,
@@ -733,7 +757,7 @@ class _GroupScreenState extends State<GroupScreen>
     if (_restoresLeft <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: const Text('Kuota restore bulan ini tidak cukup.'),
+          content: const Text("You're out of streak saves for this month."),
           duration: const Duration(seconds: 2),
           backgroundColor: const Color(0xFF1A1D1E),
           behavior: SnackBarBehavior.floating,
@@ -755,7 +779,7 @@ class _GroupScreenState extends State<GroupScreen>
               TextStyle(fontWeight: FontWeight.w800, color: Color(0xFF1A1D1E)),
         ),
         content: Text(
-          'Use 1 monthly restore quota ($_restoresLeft left this month) to restore ${widget.groupName}\'s streak today?',
+          'Use 1 monthly save ($_restoresLeft left this month) to bring ${widget.groupName.isNotEmpty ? widget.groupName : 'your group'}\'s streak back today?',
           style: const TextStyle(
               fontSize: 13, color: Color(0xFF6B7280), height: 1.4),
         ),
@@ -784,7 +808,7 @@ class _GroupScreenState extends State<GroupScreen>
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(
                   content: Text(
-                      'Streak restored! $_restoresLeft restores left this month.'),
+                      'Streak saved! $_restoresLeft monthly ${_restoresLeft == 1 ? 'save' : 'saves'} left.'),
                   duration: const Duration(seconds: 2),
                   backgroundColor: const Color(0xFF1A1D1E),
                   behavior: SnackBarBehavior.floating,
@@ -819,9 +843,12 @@ class _GroupScreenState extends State<GroupScreen>
       context: context,
       onUpgradeConfirmed: () {
         final bool shouldReviveBrokenStreak = widget.hasGroup && _isStreakBroken;
+        final bool wasGroupPro = widget.isGroupPro ?? false;
         setState(() {
           _isPro = true;
-          _restoresLeft = 5;
+          if (!wasGroupPro) {
+            _restoresLeft = 5;
+          }
           if (shouldReviveBrokenStreak) {
             _isStreakRestored = true;
           }
@@ -847,7 +874,7 @@ class _GroupScreenState extends State<GroupScreen>
               TextStyle(fontWeight: FontWeight.w800, color: Color(0xFF1A1D1E)),
         ),
         content: Text(
-          'Per SDD specifications, leaving "${widget.groupName}" triggers a 7-day cooldown before you can join another group.',
+          'Leaving "${widget.groupName.isNotEmpty ? widget.groupName : 'this group'}" starts a 7-day wait before you can join another group.',
           style: const TextStyle(
               fontSize: 13, color: Color(0xFF6B7280), height: 1.5),
         ),
@@ -893,7 +920,7 @@ class _GroupScreenState extends State<GroupScreen>
     if (widget.hasGroup) {
       setState(() {
         _isJoinError = true;
-        _joinFeedback = 'Anda sudah memiliki grup workout';
+        _joinFeedback = "You're already in a workout group.";
       });
       return;
     }
@@ -903,30 +930,17 @@ class _GroupScreenState extends State<GroupScreen>
       setState(() {
         _isJoinError = true;
         _joinFeedback =
-            'Anda belum bisa bergabung grup selama $remainingCooldown hari';
+            'You can join a new group in $remainingCooldown more ${remainingCooldown == 1 ? 'day' : 'days'}.';
       });
       return;
     }
 
-    final code = _joinCodeController.text.trim().toUpperCase();
-    if (code == 'FULL99') {
+    final code = GroupInputValidator.normalizeInviteCode(_joinCodeController.text);
+    final validationError = GroupInputValidator.validateInviteCode(code);
+    if (validationError != null) {
       setState(() {
         _isJoinError = true;
-        _joinFeedback = 'Grup sudah penuh (4/4 members).';
-      });
-      return;
-    }
-    if (code == 'WAIT07') {
-      setState(() {
-        _isJoinError = true;
-        _joinFeedback = 'Anda belum bisa bergabung grup selama 7 hari';
-      });
-      return;
-    }
-    if (code.isEmpty) {
-      setState(() {
-        _isJoinError = true;
-        _joinFeedback = 'Please enter a valid group invite code.';
+        _joinFeedback = validationError;
       });
       return;
     }
@@ -940,7 +954,7 @@ class _GroupScreenState extends State<GroupScreen>
             _joinFeedback = errorMsg;
           } else {
             _isJoinError = false;
-            _joinFeedback = 'Successfully joined group streak';
+            _joinFeedback = 'You joined the group!';
           }
         });
       });
@@ -949,7 +963,7 @@ class _GroupScreenState extends State<GroupScreen>
 
     setState(() {
       _isJoinError = false;
-      _joinFeedback = 'Successfully joined group streak';
+      _joinFeedback = 'You joined the group!';
     });
 
     if (widget.onJoinGroup != null) {
@@ -961,7 +975,7 @@ class _GroupScreenState extends State<GroupScreen>
     if (widget.hasGroup) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Anda sudah memiliki grup workout'),
+          content: Text("You're already in a workout group."),
           backgroundColor: Colors.redAccent,
         ),
       );
@@ -969,18 +983,17 @@ class _GroupScreenState extends State<GroupScreen>
     }
 
     final name = _createNameController.text.trim();
-    if (name.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Please enter a group name.'),
-          backgroundColor: Colors.redAccent,
-        ),
-      );
+    final validationError = GroupInputValidator.validateGroupName(name);
+    if (validationError != null) {
+      setState(() => _createNameError = validationError);
       return;
+    }
+    if (_createNameError != null) {
+      setState(() => _createNameError = null);
     }
 
     if (widget.onCreateGroup != null) {
-      widget.onCreateGroup!(name, _createDifficulty, _createCapacity);
+      widget.onCreateGroup!(name, _createDifficulty, _isPro ? 10 : 4);
     }
   }
 
@@ -991,6 +1004,15 @@ class _GroupScreenState extends State<GroupScreen>
     final bool allDone = _members.isNotEmpty && _members.every((m) => m.isDone);
     final bool isStreakBroken = _isStreakBroken;
     final bool isStreakLit = allDone || _isStreakRestored;
+    final bool isPastDeadline = widget.isPastDeadline ?? (DateTime.now().hour >= 13);
+    final bool isRestoreExpired = widget.isRestoreDeadlineExpired ?? false;
+    final streakStatusInfo = GroupStreakStatusInfo.resolve(
+      allMembersDone: allDone,
+      isRestoredToday: _isStreakRestored,
+      isPastDeadline: isPastDeadline,
+      isRestoreDeadlineExpired: isRestoreExpired,
+    );
+    final int maxRestores = _effectiveGroupPro ? 5 : 3;
 
     return Scaffold(
       backgroundColor: const Color(0xFFFAFCFB),
@@ -1214,26 +1236,116 @@ class _GroupScreenState extends State<GroupScreen>
                                   ),
                                 ],
                               ),
+                              const SizedBox(height: 10),
+                              // Explicit Streak Status + 1:00 PM Countdown + Help Shortcut
+                              Container(
+                                key: const Key('group_streak_status_banner'),
+                                width: double.infinity,
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 12, vertical: 8),
+                                decoration: BoxDecoration(
+                                  color: streakStatusInfo.bgColor,
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(
+                                      color: streakStatusInfo.borderColor),
+                                ),
+                                child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Padding(
+                                      padding: const EdgeInsets.only(top: 1),
+                                      child: Icon(
+                                        streakStatusInfo.icon,
+                                        size: 16,
+                                        color: streakStatusInfo.textColor,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            'Streak: ${streakStatusInfo.label}',
+                                            style: TextStyle(
+                                              fontSize: 12.5,
+                                              fontWeight: FontWeight.w800,
+                                              color: streakStatusInfo.textColor,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            streakStatusInfo.countdownText,
+                                            style: TextStyle(
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w600,
+                                              color: streakStatusInfo.textColor
+                                                  .withValues(alpha: 0.9),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    InkWell(
+                                      key: const Key('group_streak_help_btn'),
+                                      onTap: _openStreakHelp,
+                                      borderRadius: BorderRadius.circular(14),
+                                      child: Padding(
+                                        padding: const EdgeInsets.all(2),
+                                        child: Icon(
+                                          Icons.help_outline_rounded,
+                                          size: 18,
+                                          color: streakStatusInfo.textColor,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
                               if (isStreakBroken) ...[
-                                const SizedBox(height: 12),
+                                const SizedBox(height: 10),
                                 const Divider(
                                     height: 1, color: Color(0xFFF1F5F3)),
                                 const SizedBox(height: 10),
+                                // Rules summary shown upfront right beside Restore Streak
+                                Container(
+                                  key: const Key('restore_rules_summary_box'),
+                                  width: double.infinity,
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 12, vertical: 8),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFF8FAF9),
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(
+                                        color: const Color(0xFFE6ECE8)),
+                                  ),
+                                  child: Text(
+                                    'Restore before 1:00 PM to keep your group streak alive • $_restoresLeft/$maxRestores monthly saves left.',
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                      color: Color(0xFF4B5563),
+                                      height: 1.35,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
                                 GestureDetector(
                                   key: const Key('restore_streak_btn'),
                                   onTap: _onRestoreStreakTapped,
                                   child: Container(
                                     width: double.infinity,
                                     padding: const EdgeInsets.symmetric(
-                                        vertical: 10),
+                                        vertical: 11),
                                     decoration: BoxDecoration(
                                       color: const Color(0xFF00D09E),
                                       borderRadius: BorderRadius.circular(12),
                                     ),
-                                    child: Row(
+                                    child: const Row(
                                       mainAxisAlignment:
                                           MainAxisAlignment.center,
-                                      children: const [
+                                      children: [
                                         Icon(
                                           Icons.local_fire_department_rounded,
                                           size: 18,
@@ -1335,7 +1447,7 @@ class _GroupScreenState extends State<GroupScreen>
                             Expanded(
                               child: _buildStatCard(
                                 'Capacity',
-                                '${_members.length} / ${(_isLeaderMode && _isPro && widget.maxMembers < 10) ? 10 : widget.maxMembers}',
+                                '${_members.length} / ${(_isLeaderMode && _effectiveGroupPro && widget.maxMembers < 10) ? 10 : widget.maxMembers}',
                               ),
                             ),
                             const SizedBox(width: 6),
@@ -1349,9 +1461,9 @@ class _GroupScreenState extends State<GroupScreen>
                                   } else {
                                     ScaffoldMessenger.of(context).showSnackBar(
                                       SnackBar(
-                                        content: Text(_isPro
-                                            ? 'StreakWok Pro: $_restoresLeft / 5 streak restores left this month.'
-                                            : 'You have $_restoresLeft / 3 streak restores left this month.'),
+                                        content: Text(_effectiveGroupPro
+                                            ? 'StreakWok Pro: $_restoresLeft / 5 streak saves left this month.'
+                                            : 'You have $_restoresLeft / 3 streak saves left this month.'),
                                         duration: const Duration(seconds: 2),
                                         backgroundColor:
                                             const Color(0xFF1A1D1E),
@@ -1364,8 +1476,8 @@ class _GroupScreenState extends State<GroupScreen>
                                   }
                                 },
                                 child: _buildStatCard(
-                                  'Restores Left',
-                                  '$_restoresLeft / ${_isPro ? 5 : 3}',
+                                  'Monthly Saves',
+                                  '$_restoresLeft / $maxRestores',
                                 ),
                               ),
                             ),
@@ -1534,6 +1646,7 @@ class _GroupScreenState extends State<GroupScreen>
                                       height: 12, color: Color(0xFFF1F5F3)),
                                 _buildMemberRow(
                                   initials: _members[i].initials,
+                                  profilePhoto: _members[i].profilePhoto,
                                   name: _members[i].name,
                                   role: _members[i].role,
                                   isLeader: _members[i].isLeader,
@@ -1576,9 +1689,9 @@ class _GroupScreenState extends State<GroupScreen>
                             ),
                             const SizedBox(height: 6),
                             const Text(
-                              'Leaving triggers a 7-day cooldown penalty.',
+                              'Leaving starts a 7-day wait before joining a new group.',
                               style: TextStyle(
-                                fontSize: 11,
+                                fontSize: 11.5,
                                 fontWeight: FontWeight.w500,
                                 color: Color(0xFF8C949D),
                               ),
@@ -1761,7 +1874,7 @@ class _GroupScreenState extends State<GroupScreen>
                                         const SizedBox(width: 10),
                                         Expanded(
                                           child: Text(
-                                            'Anda belum bisa bergabung grup selama $_remainingCooldownDays hari',
+                                            'You can join a new group in $_remainingCooldownDays more ${_remainingCooldownDays == 1 ? 'day' : 'days'}.',
                                             style: const TextStyle(
                                               fontSize: 12,
                                               fontWeight: FontWeight.w700,
@@ -1773,41 +1886,13 @@ class _GroupScreenState extends State<GroupScreen>
                                     ),
                                   ),
                                 ],
-                                const Text(
-                                  'Group Invite Code',
-                                  style: TextStyle(
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w700,
-                                      color: Color(0xFF1A1D1E)),
-                                ),
-                                const SizedBox(height: 8),
-                                TextField(
+                                GroupInviteCodeField(
                                   controller: _joinCodeController,
-                                  textCapitalization:
-                                      TextCapitalization.characters,
-                                  style: const TextStyle(
-                                    fontSize: 18,
-                                    fontWeight: FontWeight.w800,
-                                    letterSpacing: 2.0,
-                                    color: Color(0xFF1A1D1E),
-                                  ),
-                                  decoration: InputDecoration(
-                                    hintText: 'e.g. WOK-123',
-                                    filled: true,
-                                    fillColor: const Color(0xFFFAFCFB),
-                                    contentPadding: const EdgeInsets.symmetric(
-                                        horizontal: 16, vertical: 14),
-                                    border: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(14),
-                                      borderSide: const BorderSide(
-                                          color: Color(0xFFE6ECE8)),
-                                    ),
-                                    focusedBorder: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(14),
-                                      borderSide: const BorderSide(
-                                          color: Color(0xFF00D09E), width: 2),
-                                    ),
-                                  ),
+                                  onChanged: (_) {
+                                    if (_joinFeedback != null) {
+                                      setState(() => _joinFeedback = null);
+                                    }
+                                  },
                                 ),
                                 if (_joinFeedback != null) ...[
                                   const SizedBox(height: 12),
@@ -1892,142 +1977,25 @@ class _GroupScreenState extends State<GroupScreen>
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                const Text(
-                                  'Group Name',
-                                  style: TextStyle(
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w700,
-                                      color: Color(0xFF1A1D1E)),
-                                ),
-                                const SizedBox(height: 8),
-                                TextField(
+                                GroupNameInputField(
                                   controller: _createNameController,
-                                  style: const TextStyle(
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.w700,
-                                      color: Color(0xFF1A1D1E)),
-                                  decoration: InputDecoration(
-                                    hintText: 'e.g. Morning Squad',
-                                    filled: true,
-                                    fillColor: const Color(0xFFFAFCFB),
-                                    contentPadding: const EdgeInsets.symmetric(
-                                        horizontal: 16, vertical: 14),
-                                    border: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(14),
-                                      borderSide: const BorderSide(
-                                          color: Color(0xFFE6ECE8)),
-                                    ),
-                                    focusedBorder: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(14),
-                                      borderSide: const BorderSide(
-                                          color: Color(0xFF00D09E), width: 2),
-                                    ),
-                                  ),
+                                  errorText: _createNameError,
+                                  onChanged: (_) {
+                                    if (_createNameError != null) {
+                                      setState(() => _createNameError = null);
+                                    }
+                                  },
                                 ),
                                 const SizedBox(height: 16),
 
-                                const Text(
-                                  'Target Difficulty',
-                                  style: TextStyle(
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w700,
-                                      color: Color(0xFF1A1D1E)),
+                                GroupDifficultySelector(
+                                  selectedDifficulty: _createDifficulty,
+                                  onSelected: (diff) =>
+                                      setState(() => _createDifficulty = diff),
                                 ),
-                                const SizedBox(height: 8),
-                                _buildCreateDiffOption('Beginner',
-                                    '3 sets • 8–10 reps • 45s rest (Light)'),
-                                const SizedBox(height: 8),
-                                _buildCreateDiffOption('Intermediate',
-                                    '3 sets • 15 reps • 30s rest (Moderate)'),
-                                const SizedBox(height: 8),
-                                _buildCreateDiffOption('Advanced',
-                                    '4 sets • 20 reps • 20s rest (Intense)'),
                                 const SizedBox(height: 16),
 
-                                Row(
-                                  mainAxisAlignment:
-                                      MainAxisAlignment.spaceBetween,
-                                  children: [
-                                    const Text(
-                                      'Group Capacity',
-                                      style: TextStyle(
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.w700,
-                                          color: Color(0xFF1A1D1E)),
-                                    ),
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 8, vertical: 2),
-                                      decoration: BoxDecoration(
-                                        color: const Color(0xFF00D09E),
-                                        borderRadius: BorderRadius.circular(8),
-                                      ),
-                                      child: Text(
-                                        _isPro
-                                            ? 'Pro Tier: 2–10 Members'
-                                            : 'Free Tier: 2–4 Members',
-                                        style: const TextStyle(
-                                            fontSize: 11,
-                                            fontWeight: FontWeight.w700,
-                                            color: Colors.white),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 8),
-
-                                // Stepper Container
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 10, vertical: 6),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFFFAFCFB),
-                                    borderRadius: BorderRadius.circular(14),
-                                    border: Border.all(
-                                        color: const Color(0xFFE6ECE8),
-                                        width: 1.5),
-                                  ),
-                                  child: Row(
-                                    mainAxisAlignment:
-                                        MainAxisAlignment.spaceBetween,
-                                    children: [
-                                      IconButton(
-                                        onPressed: _createCapacity > 2
-                                            ? () => setState(
-                                                () => _createCapacity--)
-                                            : null,
-                                        icon:
-                                            const Icon(Icons.remove, size: 18),
-                                      ),
-                                      Column(
-                                        children: [
-                                          Text(
-                                            '$_createCapacity',
-                                            style: const TextStyle(
-                                                fontSize: 20,
-                                                fontWeight: FontWeight.w800,
-                                                color: Color(0xFF1A1D1E)),
-                                          ),
-                                          const Text(
-                                            'MEMBERS',
-                                            style: TextStyle(
-                                                fontSize: 10,
-                                                fontWeight: FontWeight.w600,
-                                                color: Color(0xFF8C949D)),
-                                          ),
-                                        ],
-                                      ),
-                                      IconButton(
-                                        onPressed:
-                                            _createCapacity < (_isPro ? 10 : 4)
-                                                ? () => setState(
-                                                    () => _createCapacity++)
-                                                : null,
-                                        icon: const Icon(Icons.add, size: 18),
-                                      ),
-                                    ],
-                                  ),
-                                ),
+                                GroupCapacityBanner(isPro: _isPro),
 
                                 const SizedBox(height: 16),
 
@@ -2046,7 +2014,7 @@ class _GroupScreenState extends State<GroupScreen>
                                           'You will automatically become the Group Leader'),
                                       const SizedBox(height: 8),
                                       _buildRuleItem(
-                                          'Unique invite code generated automatically (e.g. WOK-882)'),
+                                          '7-character invite code generated automatically (e.g. WOK-123)'),
                                     ],
                                   ),
                                 ),
@@ -2106,70 +2074,6 @@ class _GroupScreenState extends State<GroupScreen>
           ),
         ),
       ],
-    );
-  }
-
-  Widget _buildCreateDiffOption(String title, String subtitle) {
-    final isSelected = _createDifficulty == title;
-
-    return GestureDetector(
-      onTap: () => setState(() => _createDifficulty = title),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        decoration: BoxDecoration(
-          color: isSelected ? Colors.white : const Color(0xFFFAFCFB),
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(
-            color:
-                isSelected ? const Color(0xFF00D09E) : const Color(0xFFE6ECE8),
-            width: isSelected ? 2.0 : 1.5,
-          ),
-        ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: const TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      color: Color(0xFF1A1D1E)),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  subtitle,
-                  style: const TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w500,
-                      color: Color(0xFF6B7280)),
-                ),
-              ],
-            ),
-            Container(
-              width: 18,
-              height: 18,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color:
-                    isSelected ? const Color(0xFF00D09E) : Colors.transparent,
-                border: Border.all(
-                  color: isSelected
-                      ? const Color(0xFF00D09E)
-                      : const Color(0xFFCBD5E1),
-                  width: 2,
-                ),
-              ),
-              child: isSelected
-                  ? const Center(
-                      child: Icon(Icons.circle, size: 6, color: Colors.white))
-                  : null,
-            ),
-          ],
-        ),
-      ),
     );
   }
 
@@ -2240,6 +2144,7 @@ class _GroupScreenState extends State<GroupScreen>
 
   Widget _buildMemberRow({
     required String initials,
+    String? profilePhoto,
     required String name,
     required String role,
     required bool isLeader,
@@ -2252,25 +2157,17 @@ class _GroupScreenState extends State<GroupScreen>
         Expanded(
           child: Row(
             children: [
-              Container(
-                width: 38,
-                height: 38,
-                decoration: BoxDecoration(
-                  color: isPending
-                      ? const Color(0xFFF3F4F6)
-                      : const Color(0xFF00D09E),
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: Center(
-                  child: Text(
-                    initials,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      color: isPending ? const Color(0xFF6B7280) : Colors.white,
-                    ),
-                  ),
-                ),
+              UserAvatar(
+                size: 38,
+                borderRadius: 14,
+                fontSize: 13,
+                photoSource: profilePhoto,
+                fallbackText: initials,
+                backgroundColor: isPending
+                    ? const Color(0xFFF3F4F6)
+                    : const Color(0xFF00D09E),
+                foregroundColor:
+                    isPending ? const Color(0xFF6B7280) : Colors.white,
               ),
               const SizedBox(width: 10),
               Expanded(
@@ -2316,11 +2213,11 @@ class _GroupScreenState extends State<GroupScreen>
                 borderRadius: BorderRadius.circular(10),
               ),
               child: Text(
-                isDone ? 'Done' : 'Undone',
+                isDone ? 'Done' : 'Not yet',
                 style: TextStyle(
                   fontSize: 11,
                   fontWeight: FontWeight.w700,
-                  color: isDone ? Colors.white : const Color(0xFF8C949D),
+                  color: isDone ? Colors.white : const Color(0xFF6B7280),
                 ),
               ),
             ),
