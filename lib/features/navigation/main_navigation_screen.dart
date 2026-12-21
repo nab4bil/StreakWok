@@ -1185,8 +1185,36 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
 
   Future<bool> _processMidtransUpgradePayment(String planLabel) async {
     final service = MidtransSandboxService.instance;
-    final serverKey = await promptSandboxServerKeyIfNeeded(context, service);
-    if (serverKey == null || !mounted) return false;
+    if (!service.isConfigured) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              "Checkout isn't set up on this build yet. Please try again later.",
+            ),
+          ),
+        );
+      }
+      return false;
+    }
+
+    final user = FirebaseSyncService.instance.currentUser;
+    String? idToken;
+    try {
+      idToken = await user?.getIdToken();
+    } catch (_) {
+      idToken = null;
+    }
+    if (idToken == null || idToken.trim().isEmpty || !mounted) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Please sign in with Google before upgrading to Pro.'),
+          ),
+        );
+      }
+      return false;
+    }
 
     bool loadingShown = true;
     showDialog<void>(
@@ -1214,7 +1242,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
     MidtransSnapTransaction tx;
     try {
       tx = await service.createSnapTransaction(
-        serverKey: serverKey,
+        idToken: idToken,
         planLabel: planLabel,
         customerName: _activeUserName,
         customerEmail: widget.userEmail,
@@ -1223,9 +1251,6 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
       if (loadingShown && mounted) {
         Navigator.of(context, rootNavigator: true).pop();
         loadingShown = false;
-      }
-      if (e.isUnauthorized) {
-        await service.clearSandboxServerKey();
       }
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -1260,7 +1285,8 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
           snapRedirectUrl: tx.redirectUrl,
           orderId: tx.orderId,
           planLabel: planLabel,
-          serverKey: serverKey,
+          getIdToken: () async =>
+              FirebaseSyncService.instance.currentUser?.getIdToken(),
           service: service,
         ),
       ),
