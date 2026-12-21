@@ -1,0 +1,16 @@
+name = "streakwok-midtrans-proxy"
+main = "src/index.js"
+compatibility_date = "2025-01-01"
+
+[vars]
+FIREBASE_PROJECT_ID = "streakwok"
+# Set to "true" only when switching to live Midtrans production keys.
+MIDTRANS_IS_PRODUCTION = "false"
+
+# Required secrets (never put these in wrangler.toml or client code):
+#   npx wrangler secret put MIDTRANS_SERVER_KEY
+#   npx wrangler secret put FIREBASE_CLIENT_EMAIL
+#   npx wrangler secret put FIREBASE_PRIVATE_KEY
+#
+# Optional secret:
+#   npx wrangler secret put ALLOWED_ORIGIN   # defaults to "*"

@@ -43,3 +43,11 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+
+# Cloudflare Workers local state & secrets
+.dev.vars
+.dev.vars.*
+.wrangler/
+node_modules/
+*service-account*.json
+*firebase-adminsdk*.json

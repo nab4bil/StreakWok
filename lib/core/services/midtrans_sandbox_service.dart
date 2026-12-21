@@ -1,7 +1,5 @@
 import 'dart:convert';
-import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
-import 'package:shared_preferences/shared_preferences.dart';
 
 class MidtransSnapTransaction {
   const MidtransSnapTransaction({
@@ -22,6 +20,7 @@ class MidtransTransactionStatus {
     this.fraudStatus,
     this.paymentType,
     required this.isPaid,
+    this.fulfilled = false,
   });
 
   final String orderId;
@@ -29,6 +28,7 @@ class MidtransTransactionStatus {
   final String? fraudStatus;
   final String? paymentType;
   final bool isPaid;
+  final bool fulfilled;
 }
 
 class MidtransException implements Exception {
@@ -41,32 +41,38 @@ class MidtransException implements Exception {
   String toString() => message;
 }
 
-/// Direct Midtrans Sandbox Snap & Status client for demo/project testing.
-/// Never commit live Server Keys; supply via `--dart-define=MIDTRANS_SERVER_KEY=...`
-/// or via the in-app Sandbox setup prompt saved in local SharedPreferences.
+/// Client for the StreakWok Cloudflare Workers Midtrans proxy.
+/// The Midtrans Server Key lives exclusively in backend secrets — never in the
+/// APK, memory, or local SharedPreferences.
+///
+/// Configure the deployed Worker URL at build time via:
+/// `--dart-define=MIDTRANS_BACKEND_URL=https://streakwok-midtrans-proxy.<subdomain>.workers.dev`
 class MidtransSandboxService {
-  MidtransSandboxService({http.Client? client})
-      : _client = client ?? http.Client();
+  MidtransSandboxService({
+    http.Client? client,
+    String? backendBaseUrl,
+  })  : _client = client ?? http.Client(),
+        _backendBaseUrl = backendBaseUrl ?? compileTimeBackendUrl;
 
   static final MidtransSandboxService instance = MidtransSandboxService();
 
-  static const String compileTimeServerKey =
-      String.fromEnvironment('MIDTRANS_SERVER_KEY');
-  static const String _prefsKey = 'midtrans_sandbox_server_key';
-
-  static final Uri _snapEndpoint =
-      Uri.parse('https://app.sandbox.midtrans.com/snap/v1/transactions');
+  static const String compileTimeBackendUrl =
+      String.fromEnvironment('MIDTRANS_BACKEND_URL');
 
   final http.Client _client;
+  final String _backendBaseUrl;
+
+  String get _normalizedBaseUrl {
+    final trimmed = _backendBaseUrl.trim();
+    if (trimmed.isEmpty) return '';
+    return trimmed.replaceAll(RegExp(r'/+$'), '');
+  }
+
+  bool get isConfigured => _normalizedBaseUrl.isNotEmpty;
 
   static int amountForPlan(String planLabel) {
     final normalized = planLabel.trim().toLowerCase();
     return normalized == 'monthly' ? 29000 : 199000;
-  }
-
-  static bool isValidSandboxServerKey(String rawKey) {
-    final trimmed = rawKey.trim();
-    return trimmed.startsWith('SB-Mid-server-') && trimmed.length >= 20;
   }
 
   static bool isPaidStatus(String? transactionStatus, {String? fraudStatus}) {
@@ -79,94 +85,66 @@ class MidtransSandboxService {
     return false;
   }
 
-  static String generateOrderId({DateTime? now}) {
-    final ts = (now ?? DateTime.now()).millisecondsSinceEpoch;
-    return 'SWOK-$ts';
+  String _requireBaseUrl() {
+    final base = _normalizedBaseUrl;
+    if (base.isEmpty) {
+      throw const MidtransException(
+        "Checkout isn't set up on this build yet. Please try again later.",
+      );
+    }
+    return base;
   }
 
-  static String basicAuthHeader(String serverKey) {
-    final token = base64Encode(utf8.encode('${serverKey.trim()}:'));
-    return 'Basic $token';
-  }
-
-  Future<String?> getEffectiveServerKey() async {
-    final compiled = compileTimeServerKey.trim();
-    if (compiled.isNotEmpty) return compiled;
-
-    final prefs = await SharedPreferences.getInstance();
-    final saved = prefs.getString(_prefsKey)?.trim();
-    if (saved != null && saved.isNotEmpty) return saved;
-    return null;
-  }
-
-  Future<void> saveSandboxServerKey(String serverKey) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_prefsKey, serverKey.trim());
-  }
-
-  Future<void> clearSandboxServerKey() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.remove(_prefsKey);
-  }
-
-  Map<String, dynamic> buildSnapPayload({
-    required String orderId,
-    required String planLabel,
-    required String customerName,
-    String? customerEmail,
-  }) {
-    final amount = amountForPlan(planLabel);
-    final cleanName = customerName.trim().isEmpty ? 'StreakWok User' : customerName.trim();
-    final cleanEmail = customerEmail?.trim();
-
-    return {
-      'transaction_details': {
-        'order_id': orderId,
-        'gross_amount': amount,
-      },
-      'item_details': [
-        {
-          'id': 'streakwok_pro_${planLabel.trim().toLowerCase()}',
-          'price': amount,
-          'quantity': 1,
-          'name': 'StreakWok Pro ($planLabel)',
-        },
-      ],
-      'customer_details': {
-        'first_name': cleanName,
-        if (cleanEmail != null && cleanEmail.isNotEmpty) 'email': cleanEmail,
-      },
-    };
+  String _readServerError(String body, String fallback) {
+    try {
+      final decoded = jsonDecode(body);
+      if (decoded is Map<String, dynamic>) {
+        final msg = (decoded['error'] as String?)?.trim();
+        if (msg != null && msg.isNotEmpty) return msg;
+      }
+    } catch (_) {
+      // Fall back to default user-friendly message.
+    }
+    return fallback;
   }
 
   Future<MidtransSnapTransaction> createSnapTransaction({
-    required String serverKey,
+    required String idToken,
     required String planLabel,
-    required String customerName,
+    String? customerName,
     String? customerEmail,
-    String? orderId,
   }) async {
-    final effectiveOrderId = orderId ?? generateOrderId();
-    final payload = buildSnapPayload(
-      orderId: effectiveOrderId,
-      planLabel: planLabel,
-      customerName: customerName,
-      customerEmail: customerEmail,
-    );
+    final base = _requireBaseUrl();
+    final cleanToken = idToken.trim();
+    if (cleanToken.isEmpty) {
+      throw const MidtransException(
+        'Please sign in again before starting checkout.',
+        isUnauthorized: true,
+      );
+    }
+
+    final uri = Uri.parse('$base/create-transaction');
+    final payload = <String, dynamic>{
+      'planLabel': planLabel.trim(),
+      if (customerName != null && customerName.trim().isNotEmpty)
+        'customerName': customerName.trim(),
+      if (customerEmail != null && customerEmail.trim().isNotEmpty)
+        'customerEmail': customerEmail.trim(),
+    };
 
     final http.Response response;
     try {
       response = await _client
           .post(
-            _snapEndpoint,
+            uri,
             headers: {
-              'Authorization': basicAuthHeader(serverKey),
+              'Authorization': 'Bearer $cleanToken',
               'Content-Type': 'application/json',
               'Accept': 'application/json',
             },
             body: jsonEncode(payload),
           )
-          .timeout(const Duration(seconds: 20));
+          .timeout(const Duration(seconds: 25));
     } catch (_) {
       throw const MidtransException(
         "Couldn't connect to checkout right now. Check your internet and try again.",
@@ -174,32 +152,42 @@ class MidtransSandboxService {
     }
 
     if (response.statusCode == 401) {
-      throw const MidtransException(
-        'Sandbox key was rejected. Double-check your SB-Mid-server-... key and try again.',
+      throw MidtransException(
+        _readServerError(
+          response.body,
+          'Your session expired. Please sign in again.',
+        ),
         isUnauthorized: true,
       );
     }
 
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      debugPrint('Midtrans createSnapTransaction HTTP ${response.statusCode}: ${response.body}');
-      throw const MidtransException(
-        "Couldn't start checkout right now. Please try again in a moment.",
+      throw MidtransException(
+        _readServerError(
+          response.body,
+          "Couldn't start checkout right now. Please try again in a moment.",
+        ),
       );
     }
 
     final decoded = jsonDecode(response.body);
     if (decoded is! Map<String, dynamic>) {
-      throw const MidtransException("Received an unexpected checkout response. Please try again.");
+      throw const MidtransException(
+        'Received an unexpected checkout response. Please try again.',
+      );
     }
 
+    final orderId = (decoded['orderId'] as String?)?.trim() ?? '';
     final token = (decoded['token'] as String?)?.trim() ?? '';
-    final redirectUrl = (decoded['redirect_url'] as String?)?.trim() ?? '';
-    if (token.isEmpty || redirectUrl.isEmpty) {
-      throw const MidtransException("Checkout link wasn't ready. Please try again.");
+    final redirectUrl = (decoded['redirectUrl'] as String?)?.trim() ?? '';
+    if (orderId.isEmpty || token.isEmpty || redirectUrl.isEmpty) {
+      throw const MidtransException(
+        "Checkout link wasn't ready. Please try again.",
+      );
     }
 
     return MidtransSnapTransaction(
-      orderId: effectiveOrderId,
+      orderId: orderId,
       token: token,
       redirectUrl: redirectUrl,
     );
@@ -207,20 +195,32 @@ class MidtransSandboxService {
 
   Future<MidtransTransactionStatus> fetchTransactionStatus({
     required String orderId,
-    required String serverKey,
+    required String idToken,
   }) async {
-    final uri = Uri.parse('https://api.sandbox.midtrans.com/v2/$orderId/status');
+    final base = _requireBaseUrl();
+    final cleanToken = idToken.trim();
+    if (cleanToken.isEmpty) {
+      throw const MidtransException(
+        'Please sign in again to check payment status.',
+        isUnauthorized: true,
+      );
+    }
+
+    final uri = Uri.parse('$base/order-status').replace(
+      queryParameters: {'order_id': orderId.trim()},
+    );
+
     final http.Response response;
     try {
       response = await _client
           .get(
             uri,
             headers: {
-              'Authorization': basicAuthHeader(serverKey),
+              'Authorization': 'Bearer $cleanToken',
               'Accept': 'application/json',
             },
           )
-          .timeout(const Duration(seconds: 15));
+          .timeout(const Duration(seconds: 20));
     } catch (_) {
       throw const MidtransException(
         "Couldn't check payment status right now. Check your internet and try again.",
@@ -228,8 +228,11 @@ class MidtransSandboxService {
     }
 
     if (response.statusCode == 401) {
-      throw const MidtransException(
-        'Sandbox key is invalid. Please re-enter your key and try again.',
+      throw MidtransException(
+        _readServerError(
+          response.body,
+          'Your session expired. Please sign in again.',
+        ),
         isUnauthorized: true,
       );
     }
@@ -243,8 +246,11 @@ class MidtransSandboxService {
     }
 
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw const MidtransException(
-        "Couldn't read payment status right now. Please try again.",
+      throw MidtransException(
+        _readServerError(
+          response.body,
+          "Couldn't read payment status right now. Please try again.",
+        ),
       );
     }
 
@@ -257,24 +263,20 @@ class MidtransSandboxService {
       );
     }
 
-    // Midtrans sometimes returns status_code "404" in JSON even with HTTP 200.
-    if (decoded['status_code']?.toString() == '404') {
-      return MidtransTransactionStatus(
-        orderId: orderId,
-        transactionStatus: 'not_found',
-        isPaid: false,
-      );
-    }
+    final txStatus =
+        (decoded['transactionStatus'] as String?)?.trim() ?? 'pending';
+    final fraudStatus = (decoded['fraudStatus'] as String?)?.trim();
+    final paymentType = (decoded['paymentType'] as String?)?.trim();
+    final fulfilled = (decoded['fulfilled'] as bool?) ?? false;
+    final paidFlag = decoded['isPaid'] as bool?;
 
-    final txStatus = (decoded['transaction_status'] as String?)?.trim() ?? 'pending';
-    final fraudStatus = (decoded['fraud_status'] as String?)?.trim();
-    final paymentType = (decoded['payment_type'] as String?)?.trim();
     return MidtransTransactionStatus(
       orderId: orderId,
       transactionStatus: txStatus,
       fraudStatus: fraudStatus,
       paymentType: paymentType,
-      isPaid: isPaidStatus(txStatus, fraudStatus: fraudStatus),
+      isPaid: paidFlag ?? isPaidStatus(txStatus, fraudStatus: fraudStatus),
+      fulfilled: fulfilled,
     );
   }
 }

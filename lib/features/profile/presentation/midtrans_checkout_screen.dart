@@ -3,113 +3,22 @@ import 'package:webview_flutter/webview_flutter.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/services/midtrans_sandbox_service.dart';
 
-/// Prompts for a Midtrans Sandbox Server Key only when none was configured
-/// at build time (`--dart-define=MIDTRANS_SERVER_KEY=...`) or saved locally.
-Future<String?> promptSandboxServerKeyIfNeeded(
-  BuildContext context,
-  MidtransSandboxService service,
-) async {
-  final existing = await service.getEffectiveServerKey();
-  if (existing != null && existing.isNotEmpty) return existing;
-  if (!context.mounted) return null;
-
-  final controller = TextEditingController();
-  String? errorText;
-
-  return showDialog<String>(
-    context: context,
-    builder: (dialogContext) => StatefulBuilder(
-      builder: (ctx, setDialogState) => AlertDialog(
-        key: const Key('midtrans_key_dialog'),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: const Text(
-          'Midtrans Sandbox Setup',
-          style: TextStyle(
-            fontWeight: FontWeight.w800,
-            color: AppColors.textMain,
-          ),
-        ),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'Enter your Midtrans Sandbox Server Key from dashboard.sandbox.midtrans.com (Settings > Access Keys). This key is only saved locally for testing.',
-                style: TextStyle(
-                  fontSize: 12,
-                  color: AppColors.textMuted,
-                  height: 1.4,
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                key: const Key('midtrans_server_key_field'),
-                controller: controller,
-                autocorrect: false,
-                enableSuggestions: false,
-                decoration: InputDecoration(
-                  labelText: 'Sandbox Server Key',
-                  hintText: 'SB-Mid-server-...',
-                  errorText: errorText,
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(null),
-            child: const Text('Cancel', style: TextStyle(color: AppColors.textMuted)),
-          ),
-          ElevatedButton(
-            key: const Key('save_midtrans_key_btn'),
-            onPressed: () async {
-              final raw = controller.text.trim();
-              if (!MidtransSandboxService.isValidSandboxServerKey(raw)) {
-                setDialogState(() {
-                  errorText = 'Key must start with SB-Mid-server-...';
-                });
-                return;
-              }
-              await service.saveSandboxServerKey(raw);
-              if (dialogContext.mounted) {
-                Navigator.of(dialogContext).pop(raw);
-              }
-            },
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.primary,
-              foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(10),
-              ),
-            ),
-            child: const Text('Continue'),
-          ),
-        ],
-      ),
-    ),
-  );
-}
-
-/// In-app WebView checkout page for Midtrans Snap Sandbox with status polling.
+/// In-app WebView checkout page for Midtrans Snap via the StreakWok backend proxy.
+/// No Midtrans Server Key is ever sent to or stored on the device.
 class MidtransCheckoutScreen extends StatefulWidget {
   const MidtransCheckoutScreen({
     super.key,
     required this.snapRedirectUrl,
     required this.orderId,
     required this.planLabel,
-    required this.serverKey,
+    required this.getIdToken,
     this.service,
   });
 
   final String snapRedirectUrl;
   final String orderId;
   final String planLabel;
-  final String serverKey;
+  final Future<String?> Function() getIdToken;
   final MidtransSandboxService? service;
 
   @override
@@ -147,7 +56,7 @@ class _MidtransCheckoutScreenState extends State<MidtransCheckoutScreen> {
                   ..showSnackBar(
                     const SnackBar(
                       content: Text(
-                        'Use VA, QRIS, or the simulator right here on the Sandbox checkout page.',
+                        'Use VA, QRIS, or the simulator right here on the checkout page.',
                       ),
                     ),
                   );
@@ -191,9 +100,23 @@ class _MidtransCheckoutScreenState extends State<MidtransCheckoutScreen> {
     if (_isCheckingStatus || _hasPoppedResult) return;
     setState(() => _isCheckingStatus = true);
     try {
+      final idToken = await widget.getIdToken();
+      if (idToken == null || idToken.trim().isEmpty) {
+        if (!mounted || autoCloseOnResult) return;
+        ScaffoldMessenger.of(context)
+          ..clearSnackBars()
+          ..showSnackBar(
+            const SnackBar(
+              content: Text('Please sign in again to verify payment status.'),
+              backgroundColor: Colors.redAccent,
+            ),
+          );
+        return;
+      }
+
       final status = await _service.fetchTransactionStatus(
         orderId: widget.orderId,
-        serverKey: widget.serverKey,
+        idToken: idToken,
       );
       if (!mounted || _hasPoppedResult) return;
 
@@ -237,9 +160,14 @@ class _MidtransCheckoutScreenState extends State<MidtransCheckoutScreen> {
     if (_isCheckingStatus || _hasPoppedResult) return;
     setState(() => _isCheckingStatus = true);
     try {
+      final idToken = await widget.getIdToken();
+      if (idToken == null || idToken.trim().isEmpty) {
+        _finishWithResult(false);
+        return;
+      }
       final status = await _service.fetchTransactionStatus(
         orderId: widget.orderId,
-        serverKey: widget.serverKey,
+        idToken: idToken,
       );
       _finishWithResult(status.isPaid);
     } catch (_) {
@@ -280,7 +208,7 @@ class _MidtransCheckoutScreenState extends State<MidtransCheckoutScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const Text(
-                'Midtrans Sandbox',
+                'Secure Checkout',
                 style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
               ),
               Text(
